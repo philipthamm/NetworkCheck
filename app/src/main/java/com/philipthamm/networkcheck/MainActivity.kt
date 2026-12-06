@@ -4,6 +4,8 @@ import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
@@ -29,6 +31,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
+import android.widget.TextView
 import android.widget.Toast
 import android.window.OnBackInvokedDispatcher
 import kotlinx.coroutines.CoroutineStart
@@ -38,6 +41,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -65,7 +70,8 @@ class MainActivity : Activity() {
     private var releaseCheck: Job? = null
     private val updateListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> showUpdateDot() }
     private var localSettings = Settings()
-    private var home = HomeConfiguration(status = HOME_SEARCHING)
+    private val homeState = MutableStateFlow(HomeConfiguration(status = HOME_SEARCHING))
+    private val home get() = homeState.value
     private val effectiveSettings get() = home.settings ?: localSettings
     private var homeNetwork: Network? = null
     private var homeWifi: WifiIdentity? = null
@@ -384,7 +390,7 @@ class MainActivity : Activity() {
     private fun showHomeConfiguration(next: HomeConfiguration) {
         if (home == next) return
         val previous = effectiveSettings
-        home = next
+        homeState.value = next
         showHomeDot()
         settingsScreen?.showConfiguration(effectiveSettings, next)
         if (running == null && previous != effectiveSettings) clearConfigurationResults()
@@ -422,7 +428,7 @@ class MainActivity : Activity() {
 
     private fun scheduleCheck() {
         handler.removeCallbacks(autoCheck)
-        if (!foreground || running != null || home.status == HOME_SEARCHING) return
+        if (!foreground || running != null) return
         val wifiRestored = results.getValue(Check.WIFI).status == Status.FAIL && wifi.current() != null
         val previous = lastCheckAt.takeUnless { wifiRestored }
         val delay = previous?.let { (it + CHECK_INTERVAL_MS - SystemClock.elapsedRealtime()).coerceAtLeast(0) } ?: 0
@@ -452,10 +458,17 @@ class MainActivity : Activity() {
         checkNow.isEnabled = false
         settingsButton.isEnabled = false
         val link = connectivity.getLinkProperties(network)
-        val snapshot = effectiveSettings
-        val binding = homeBinding()
         running = scope.launch(start = CoroutineStart.LAZY) {
-            withTimeoutOrNull(RUN_TIMEOUT_MS) { checks.run(network, link, snapshot, ::update) }
+            val connectivityChecks = launch {
+                withTimeoutOrNull(RUN_TIMEOUT_MS) { checks.runConnectivity(network, link, ::update) }
+            }
+            withTimeoutOrNull(RUN_TIMEOUT_MS) { homeState.first { it.status != HOME_SEARCHING } }
+            val snapshot = effectiveSettings
+            val binding = homeBinding()
+            withTimeoutOrNull(RUN_TIMEOUT_MS) {
+                checks.runConfigured(network, connectivity.getLinkProperties(network), snapshot, ::update)
+            }
+            connectivityChecks.join()
             Check.entries.filter { results.getValue(it).status == Status.RUNNING }.forEach {
                 update(it, Result(Status.FAIL, "Timed out."))
             }
@@ -548,9 +561,16 @@ class MainActivity : Activity() {
 
     private fun showDetail(check: Check) {
         val result = results.getValue(check)
-        AlertDialog.Builder(this).setTitle(check.label)
-            .setMessage("${result.status.label}\n\n${result.detail}")
+        val message = "${result.status.label}\n\n${result.detail}"
+        val dialog = AlertDialog.Builder(this).setTitle(check.label)
+            .setMessage(message)
+            .setNeutralButton("Copy", null)
             .setPositiveButton("Close", null).show()
+        dialog.findViewById<TextView>(android.R.id.message)?.setTextIsSelectable(true)
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+            getSystemService(ClipboardManager::class.java)
+                .setPrimaryClip(ClipData.newPlainText(check.label, "${check.label}\n\n$message"))
+        }
     }
 }
 

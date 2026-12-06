@@ -53,19 +53,22 @@ internal class Checks(private val discovery: Discovery, private val main: Execut
     private val worker = ThreadPoolExecutor(6, 6, 0, TimeUnit.SECONDS, LinkedBlockingQueue())
     private val homeSlots = Semaphore(4)
 
-    suspend fun run(
+    suspend fun runConnectivity(
+        network: Network,
+        link: LinkProperties?,
+        update: (Check, Result) -> Unit,
+    ) = coroutineScope {
+        val ipv4 = async { publicHttps(network, "1.1.1.1").also { update(Check.IPV4, it) } }
+        val ipv6 = async { publicIpv6(network, link).also { update(Check.IPV6, it) } }
+        update(Check.INTERNET, internetResult(ipv4.await(), ipv6.await()))
+    }
+
+    suspend fun runConfigured(
         network: Network,
         link: LinkProperties?,
         settings: Settings,
         update: (Check, Result) -> Unit,
     ) = coroutineScope {
-        launch {
-            val ipv4 = async { publicHttps(network, "1.1.1.1").also { update(Check.IPV4, it) } }
-            val ipv6 = async {
-                publicIpv6(network, link).also { update(Check.IPV6, it) }
-            }
-            update(Check.INTERNET, internetResult(ipv4.await(), ipv6.await()))
-        }
         launch { update(Check.DNS, systemDns(network, settings.dnsName, DnsResolver.TYPE_A)) }
         launch {
             val aaaa = async { systemDns(network, settings.dnsName, DnsResolver.TYPE_AAAA) }
@@ -104,14 +107,14 @@ internal class Checks(private val discovery: Discovery, private val main: Execut
         val detail = failures.joinToString("\n")
         if (link != null) {
             if (link.linkAddresses.none { it.address is Inet6Address && !it.address.isLinkLocalAddress }) {
-                return Result(Status.SKIPPED, "Wi-Fi has no IPv6 address usable beyond the local link.\n\n$detail")
+                return Result(Status.FAIL, "Wi-Fi has no IPv6 address usable beyond the local link.\n\n$detail")
             }
             val hasRoute = ipv6Probes.any { host ->
                 val destination = InetAddresses.parseNumericAddress(host)
                 link.routes.filter { it.matches(destination) }
                     .maxByOrNull { it.destination.prefixLength }?.type == RouteInfo.RTN_UNICAST
             }
-            if (!hasRoute) return Result(Status.SKIPPED, "Wi-Fi has no route to the IPv6 test destinations.\n\n$detail")
+            if (!hasRoute) return Result(Status.FAIL, "Wi-Fi has no route to the IPv6 test destinations.\n\n$detail")
         }
         return Result(Status.FAIL, detail)
     }
