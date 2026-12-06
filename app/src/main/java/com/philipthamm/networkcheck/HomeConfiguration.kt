@@ -30,6 +30,8 @@ internal data class HomeConfiguration(
 
 internal data class HomeServer(val id: String, val results: URI, val document: String)
 
+internal data class HomeReport(val checkedAt: Long, val checks: Map<Check, Status>)
+
 internal class HomeConfigurationSource(private val discovery: Discovery) {
     suspend fun find(network: Network, link: () -> LinkProperties?): HomeConfiguration {
         return try {
@@ -69,29 +71,32 @@ internal class HomeConfigurationSource(private val discovery: Discovery) {
     private suspend fun load(network: Network, base: URI): HomeConfiguration = withContext(Dispatchers.IO) {
         val connection = connect(network, base.resolve("config.json").toURL())
         try {
-            val deadline = SystemClock.elapsedRealtime() + 5_000
-            check(connection.responseCode == HttpURLConnection.HTTP_OK)
-            check(connection.contentType?.substringBefore(';')?.trim() == "application/json")
-            check(connection.contentLength <= MAX_CONFIG_BYTES)
-            val bytes = ByteArrayOutputStream()
-            connection.inputStream.use { input ->
-                val buffer = ByteArray(4096)
-                while (true) {
-                    if (SystemClock.elapsedRealtime() >= deadline) throw IOException("Download timed out")
-                    val count = input.read(buffer)
-                    if (count < 0) break
-                    check(bytes.size() + count <= MAX_CONFIG_BYTES)
-                    bytes.write(buffer, 0, count)
-                }
-            }
-            val document = bytes.toString(Charsets.UTF_8.name())
-            val id = connection.getHeaderField("X-NetworkCheck-Server-Id")?.takeIf {
+            val document = connection.readJson()
+            val id = connection.getHeaderField(SERVER_ID_HEADER)?.takeIf {
                 runCatching { UUID.fromString(it).toString() == it }.getOrDefault(false)
             }
             val server = id?.let { HomeServer(it, base.resolve("results"), document) }
             HomeConfiguration(parseHomeConfiguration(document), "Managed by the server", true, id, server)
         } finally {
             connection.disconnect()
+        }
+    }
+
+    suspend fun recent(network: Network, server: HomeServer): List<HomeReport>? = withContext(Dispatchers.IO) {
+        try {
+            val connection = connect(network, server.results.toURL())
+            try {
+                if (connection.responseCode != HttpURLConnection.HTTP_OK ||
+                    connection.getHeaderField(SERVER_ID_HEADER) != server.id
+                ) return@withContext null
+                parseHomeReports(connection.readJson())
+            } finally {
+                connection.disconnect()
+            }
+        } catch (failure: CancellationException) {
+            throw failure
+        } catch (_: Exception) {
+            null
         }
     }
 
@@ -115,6 +120,25 @@ internal class HomeConfigurationSource(private val discovery: Discovery) {
         }
     }
 
+    private fun HttpURLConnection.readJson(): String {
+        val deadline = SystemClock.elapsedRealtime() + 5_000
+        check(responseCode == HttpURLConnection.HTTP_OK)
+        check(contentType?.substringBefore(';')?.trim() == "application/json")
+        check(contentLength <= MAX_JSON_BYTES)
+        val bytes = ByteArrayOutputStream()
+        inputStream.use { input ->
+            val buffer = ByteArray(4096)
+            while (true) {
+                if (SystemClock.elapsedRealtime() >= deadline) throw IOException("Download timed out")
+                val count = input.read(buffer)
+                if (count < 0) break
+                check(bytes.size() + count <= MAX_JSON_BYTES)
+                bytes.write(buffer, 0, count)
+            }
+        }
+        return bytes.toString(Charsets.UTF_8.name())
+    }
+
     private fun connect(network: Network, url: URL) =
         (network.openConnection(url, Proxy.NO_PROXY) as HttpURLConnection).apply {
             instanceFollowRedirects = false
@@ -124,7 +148,32 @@ internal class HomeConfigurationSource(private val discovery: Discovery) {
         }
 }
 
-private const val MAX_CONFIG_BYTES = 64 * 1024
+private const val SERVER_ID_HEADER = "X-NetworkCheck-Server-Id"
+private const val MAX_JSON_BYTES = 64 * 1024
+
+internal fun parseHomeReports(text: String): List<HomeReport> {
+    val json = JSONObject(text)
+    require(json.get("version") == 1)
+    val reports = json.getJSONArray("reports")
+    require(reports.length() <= 20)
+    return List(reports.length()) { index ->
+        val report = reports.getJSONObject(index)
+        val timestamp = report.get("checkedAt")
+        require(timestamp is Int || timestamp is Long)
+        val checkedAt = (timestamp as Number).toLong()
+        require(checkedAt in 0 until 253402300800000L)
+        val checks = report.getJSONObject("checks")
+        HomeReport(checkedAt, Check.entries.associateWith { check ->
+            when (checks.get(check.name.lowercase())) {
+                "pass" -> Status.PASS
+                "fail" -> Status.FAIL
+                "warning" -> Status.WARNING
+                "skipped" -> Status.SKIPPED
+                else -> throw IllegalArgumentException("Invalid check status")
+            }
+        })
+    }
+}
 
 internal fun parseHomeConfiguration(text: String): Settings {
     val json = JSONObject(text)

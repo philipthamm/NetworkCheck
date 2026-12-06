@@ -60,12 +60,31 @@ class HomeConfigurationTest(unittest.TestCase):
                 self.assertEqual(self.request(port, "POST", "/results", batch | {"serverId": "other"})[0], 400)
                 checks["dns"] = "running"
                 self.assertEqual(self.request(port, "POST", "/results", batch)[0], 400)
-                self.assertEqual(self.request(port, "GET", "/results")[0], 404)
                 with closing(sqlite3.connect(httpd.database)) as db:
                     self.assertEqual(db.execute("SELECT id, ssid, checked_at FROM results").fetchall(),
                                      [(report["id"], "Example Wi-Fi", 1234)])
             with self.serve(config) as restarted:
                 self.assertEqual(restarted.server_id, identity)
+
+    def test_recent_results_include_all_clients_and_omit_identifiers(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / "config.json"
+            config.write_bytes((ROOT / "config.example.json").read_bytes())
+            checks = dict.fromkeys(server.CHECKS, "pass")
+            with self.serve(config) as httpd:
+                port = httpd.server_address[1]
+                status, body = self.request(port, "GET", "/results")
+                self.assertEqual((status, json.loads(body)), (200, {"version": 1, "reports": []}))
+                for ssid, times in (("Example Wi-Fi", range(10, 25)), ("Guest Wi-Fi", range(1, 10))):
+                    reports = [{"id": str(uuid.uuid4()), "ssid": ssid, "checkedAt": time, "checks": checks}
+                               for time in times]
+                    batch = {"version": 1, "serverId": httpd.server_id, "reports": reports}
+                    self.assertEqual(self.request(port, "POST", "/results", batch)[0], 204)
+                status, body = self.request(port, "GET", "/results")
+                self.assertEqual(status, 200)
+                expected = [{"checkedAt": time, "checks": checks} for time in range(24, 4, -1)]
+                self.assertEqual(json.loads(body), {"version": 1, "reports": expected})
+                self.assertEqual(self.request(port, "HEAD", "/results"), (200, b""))
 
     @contextmanager
     def serve(self, config):

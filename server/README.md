@@ -52,7 +52,7 @@ Changes apply on the next app refresh. The service reads the file on every reque
 
 ## Store and inspect results
 
-Re-run the installer to add result synchronization to an existing server. The installer preserves `/etc/networkcheck/config.json`. Enable precise location on the phone so the app can associate a result with its Wi-Fi.
+Re-run the installer to enable result synchronization and shared history on an existing server. The installer preserves `/etc/networkcheck/config.json` and existing reports. Enable precise location on the phone so the app can associate a result with its Wi-Fi.
 
 The server stores up to 10,000 received records in `/var/lib/networkcheck/results.db`. The app sends the SSID, completion time, check statuses, and a random report ID over the same LAN connection it uses for configuration. Treat the results database as private and keep its state directory when upgrading or restoring this server. The service identity is stored in the same database.
 
@@ -61,3 +61,5 @@ sudo python3 -c 'import sqlite3; db = sqlite3.connect("file:/var/lib/networkchec
 ```
 
 `GET /config.json` includes the server UUID in the `X-NetworkCheck-Server-Id` header. The app posts an `application/json` document to `/results` with integer `version` set to `1`, the matching `serverId`, and an array of 1–32 `reports`. Each report has a UUID `id`, a nonempty `ssid` of up to 64 UTF-8 bytes, `checkedAt` in Unix milliseconds, and `checks`. The check keys are `wifi`, `internet`, `ipv4`, `ipv6`, `home`, `dns`, and `dns_v6`. The values are `pass`, `fail`, `warning`, or `skipped`. The server acknowledges stored batches with HTTP 204 and ignores repeated report IDs. The UUID identifies the installation. Keep access restricted to the trusted LAN.
+
+`GET /results` returns JSON with `version` set to `1` and a `reports` array of up to 20 checks from all clients, newest check time first. Each entry contains only `checkedAt` and `checks`. The response carries the same `X-NetworkCheck-Server-Id` header as the configuration. The home configuration dialog reads this history over the trusted LAN, where it is available without authentication.
