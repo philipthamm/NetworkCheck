@@ -23,4 +23,5 @@ fi
 systemctl daemon-reload
 systemctl enable --now avahi-daemon.service networkcheck.service
 systemctl restart networkcheck.service
+systemctl reload avahi-daemon.service
 printf '%s\n' 'NetworkCheck is installed. Edit /etc/networkcheck/config.json on this server.'
