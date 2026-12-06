@@ -1,0 +1,39 @@
+name: Automerge
+
+on:
+  workflow_run:
+    workflows: [Android CI]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  merge:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Squash the tested pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          TESTED_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+
+          number="$(gh pr list --head "$HEAD_BRANCH" --base main --state open \
+            --json number,headRefOid,isDraft,isCrossRepository |
+            jq -r --arg sha "$TESTED_SHA" '
+              map(select(((.isDraft or .isCrossRepository) | not) and .headRefOid == $sha)) |
+              if length == 1 then .[0].number else empty end
+            ')"
+          if [[ -n "$number" ]]; then
+            gh pr merge "$number" --squash --match-head-commit "$TESTED_SHA"
+          fi
