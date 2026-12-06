@@ -28,7 +28,7 @@ internal class Discovery(private val nsd: NsdManager, private val main: Executor
                     val callback = object : NsdManager.DiscoveryListener {
                         override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
                             if (continuation.isActive) {
-                                continuation.resumeWithException(IOException("mDNS-Fehler ($errorCode)."))
+                                continuation.resumeWithException(IOException("mDNS error ($errorCode)."))
                             }
                         }
 
@@ -61,7 +61,7 @@ internal class Discovery(private val nsd: NsdManager, private val main: Executor
 
     @SuppressLint("NewApi") // See the extension check above.
     suspend fun resolve(network: Network, endpoint: Endpoint.Advertised): NsdServiceInfo? {
-        if (!available) throw IOException("mDNS ist auf diesem Gerät nicht verfügbar.")
+        if (!available) throw IOException("mDNS is unavailable on this device.")
         var registered: NsdManager.ServiceInfoCallback? = null
         try {
             return withTimeoutOrNull(5_000) {
@@ -74,7 +74,7 @@ internal class Discovery(private val nsd: NsdManager, private val main: Executor
                     val callback = object : NsdManager.ServiceInfoCallback {
                         override fun onServiceInfoCallbackRegistrationFailed(errorCode: Int) {
                             if (continuation.isActive) {
-                                continuation.resumeWithException(IOException("mDNS-Fehler ($errorCode)."))
+                                continuation.resumeWithException(IOException("mDNS error ($errorCode)."))
                             }
                         }
 

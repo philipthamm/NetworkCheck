@@ -73,7 +73,7 @@ internal class Checks(private val discovery: Discovery, private val main: Execut
                 async {
                     val result = withTimeoutOrNull(SERVICE_TIMEOUT_MS) {
                         homeSlots.withPermit { homeService(network, link, service) }
-                    } ?: Result(Status.FAIL, "Zeitlimit erreicht.")
+                    } ?: Result(Status.FAIL, "Timed out.")
                     result.copy(detail = "${service.label} · ${service.endpoint.summary}\n${result.detail}")
                 }
             }.awaitAll()
@@ -105,7 +105,7 @@ internal class Checks(private val discovery: Discovery, private val main: Execut
                 }
                 is Endpoint.Advertised -> {
                     val info = discovery.resolve(network, endpoint)
-                        ?: return@attempt Result(Status.FAIL, "mDNS-Dienst nicht gefunden.")
+                        ?: return@attempt Result(Status.FAIL, "mDNS service not found.")
                     val address = blocking { tcp(network, link, info.hostAddresses, info.port) }
                     Result(Status.PASS, "TCP · ${address.hostAddress} · Port ${info.port} · ${elapsed(start)}")
                 }
@@ -126,7 +126,7 @@ internal class Checks(private val discovery: Discovery, private val main: Execut
                             if (!continuation.isActive) return
                             val result = when {
                                 rcode != 0 -> Result(Status.FAIL, "$name · ${Rcode.string(rcode)}.")
-                                addresses.isEmpty() -> Result(Status.FAIL, "$name · Kein Eintrag.")
+                                addresses.isEmpty() -> Result(Status.FAIL, "$name · No DNS record.")
                                 else -> Result(Status.PASS, "$name · ${elapsed(start)}\n" +
                                     addresses.joinToString(", ") { it.hostAddress ?: "" })
                             }
@@ -135,26 +135,26 @@ internal class Checks(private val discovery: Discovery, private val main: Execut
 
                         override fun onError(error: DnsResolver.DnsException) {
                             if (continuation.isActive) {
-                                continuation.resume(Result(Status.FAIL, "$name · DNS-Fehler (${error.code})."))
+                                continuation.resume(Result(Status.FAIL, "$name · DNS error (${error.code})."))
                             }
                         }
                     }
                 )
             }
-        } ?: Result(Status.FAIL, "$name · Zeitlimit erreicht.")
+        } ?: Result(Status.FAIL, "$name · Timed out.")
     }
 
     private suspend fun ipv6Dns(network: Network, link: LinkProperties?): Result {
-        if (link == null) return Result(Status.SKIPPED, "WLAN-DNS-Einstellungen nicht verfügbar.")
+        if (link == null) return Result(Status.SKIPPED, "Wi-Fi DNS settings are unavailable.")
         if (link.isPrivateDnsActive || link.privateDnsServerName != null) {
-            return Result(Status.SKIPPED, "Private DNS ist aktiv oder strikt konfiguriert.")
+            return Result(Status.SKIPPED, "Private DNS is active or configured in strict mode.")
         }
         val servers = link.dnsServers.filterIsInstance<Inet6Address>()
-        if (servers.isEmpty()) return Result(Status.SKIPPED, "Kein IPv6-DNS-Server im WLAN konfiguriert.")
+        if (servers.isEmpty()) return Result(Status.SKIPPED, "No IPv6 DNS server is configured on this Wi-Fi network.")
         return attempt {
             withTimeoutOrNull(DNS_TIMEOUT_MS) {
                 blocking { probeDnsServers(network, link, servers) }
-            } ?: Result(Status.FAIL, "Zeitlimit für IPv6-DNS erreicht.")
+            } ?: Result(Status.FAIL, "The IPv6 DNS check timed out.")
         }
     }
 
@@ -177,7 +177,7 @@ internal class Checks(private val discovery: Discovery, private val main: Execut
                 // A failed server must not hide another configured IPv6 resolver.
             }
         }
-        return Result(Status.FAIL, "Keine passende Antwort über IPv6 von " +
+        return Result(Status.FAIL, "No matching DNS reply over IPv6 from " +
             servers.joinToString(", ") { it.hostAddress ?: "?" } + ".")
     }
 
@@ -195,7 +195,7 @@ internal class Checks(private val discovery: Discovery, private val main: Execut
                 DnsPacket.response(response.data.copyOf(response.length), query)?.let { return it }
             }
         }
-        throw IOException("DNS-Prüfung abgebrochen.")
+        throw IOException("The DNS check was canceled.")
     }
 
     private fun tcpDns(network: Network, address: InetAddress, query: Message, deadline: Long): Message {
@@ -210,7 +210,7 @@ internal class Checks(private val discovery: Discovery, private val main: Execut
             val length = socket.readDnsBytes(2, deadline)
             val size = ((length[0].toInt() and 0xff) shl 8) or (length[1].toInt() and 0xff)
             val bytes = socket.readDnsBytes(size, deadline)
-            return DnsPacket.response(bytes, query) ?: throw IOException("Ungültige DNS-Antwort.")
+            return DnsPacket.response(bytes, query) ?: throw IOException("Invalid DNS response.")
         }
     }
 
@@ -262,7 +262,7 @@ internal class Checks(private val discovery: Discovery, private val main: Execut
             connection.useCaches = false
             connection.requestMethod = method
             val status = connection.responseCode
-            if (status !in 100..599) throw IOException("Ungültige HTTP-Antwort.")
+            if (status !in 100..599) throw IOException("Invalid HTTP response.")
             return status
         } finally {
             connection.disconnect()
@@ -294,11 +294,11 @@ internal class Checks(private val discovery: Discovery, private val main: Execut
         throw error
     } catch (error: Exception) {
         val description = when (error) {
-            is UnknownHostException -> "Name konnte nicht aufgelöst werden."
-            is SocketTimeoutException -> "Zeitlimit erreicht."
-            is SSLException -> "TLS-Verbindung fehlgeschlagen."
-            is SecurityException -> "Netzzugriff durch Android blockiert."
-            else -> "Verbindung fehlgeschlagen."
+            is UnknownHostException -> "Could not resolve the hostname."
+            is SocketTimeoutException -> "Timed out."
+            is SSLException -> "TLS connection failed."
+            is SecurityException -> "Android blocked network access."
+            else -> "Connection failed."
         }
         Result(Status.FAIL, description)
     }

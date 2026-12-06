@@ -99,17 +99,17 @@ internal object AppUpdates {
             if (!active()) return
             prefs.edit().putLong("checked", System.currentTimeMillis()).apply()
             if (result == null || !newerVersion(result.version, BuildConfig.VERSION_NAME)) {
-                status(context, "App ist aktuell.")
+                status(context, "The app is up to date.")
                 return
             }
             if (!context.packageManager.canRequestPackageInstalls()) {
-                status(context, "Version ${result.version} ist verfügbar. Installation aus dieser Quelle erlauben.", "permission")
+                status(context, "Version ${result.version} is available. Allow installs from this source.", "permission")
                 notifyUpdate(context)
                 return
             }
             val apk = File.createTempFile("update-", ".apk", context.cacheDir)
             try {
-                status(context, "Version ${result.version} wird geladen …")
+                status(context, "Downloading version ${result.version}…")
                 source.download(result, apk, ::active)
                 if (!active()) return
                 verifyUpdateApk(context, apk, result)
@@ -132,7 +132,7 @@ internal object AppUpdates {
                         val callback = PendingIntent.getBroadcast(context, id, resultIntent,
                             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE)
                         if (!active()) return
-                        status(context, "Version ${result.version} wird installiert …")
+                        status(context, "Installing version ${result.version}…")
                         session.commit(callback.intentSender)
                         committed = true
                     }
@@ -146,7 +146,7 @@ internal object AppUpdates {
                 apk.delete()
             }
         } catch (_: Exception) {
-            if (active()) status(context, "Update momentan nicht möglich. Die App versucht es später erneut.")
+            if (active()) status(context, "The update could not be completed. The app will try again later.")
         }
     }
 
@@ -165,13 +165,13 @@ internal object AppUpdates {
     fun notifyUpdate(context: Context) {
         if (context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
         val manager = context.getSystemService(NotificationManager::class.java)
-        manager.createNotificationChannel(NotificationChannel(CHANNEL, "App-Updates", NotificationManager.IMPORTANCE_DEFAULT))
+        manager.createNotificationChannel(NotificationChannel(CHANNEL, "App updates", NotificationManager.IMPORTANCE_DEFAULT))
         val intent = Intent(context, MainActivity::class.java).putExtra(OPEN_UPDATE, true)
         val open = PendingIntent.getActivity(context, NOTIFICATION, intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         manager.notify(NOTIFICATION, Notification.Builder(context, CHANNEL)
-            .setSmallIcon(R.drawable.ic_update).setContentTitle("NetworkCheck-Update")
-            .setContentText("Antippen, um die Installation zu erlauben oder zu bestätigen.")
+            .setSmallIcon(R.drawable.ic_update).setContentTitle("NetworkCheck update")
+            .setContentText("Tap to allow or confirm the installation.")
             .setContentIntent(open).setAutoCancel(true).build())
     }
 
@@ -179,7 +179,7 @@ internal object AppUpdates {
         val prefs = prefs(activity)
         val message = activity.text("", 15f)
         val toggle = Switch(activity).apply {
-            text = "Automatische Updates"
+            text = "Automatic updates"
             isChecked = enabled(activity)
             isEnabled = !BuildConfig.DEBUG
             setOnCheckedChangeListener { _, checked -> setEnabled(activity, checked) }
@@ -189,23 +189,23 @@ internal object AppUpdates {
             addView(toggle)
             addView(message.apply { setPadding(0, activity.dp(14), 0, 0) })
         }
-        val dialog = AlertDialog.Builder(activity).setTitle("App-Updates · ${BuildConfig.VERSION_NAME}")
-            .setView(fields).setNegativeButton("Schließen", null).setPositiveButton("Jetzt prüfen", null)
-            .setNeutralButton("Benachrichtigungen", null).show()
+        val dialog = AlertDialog.Builder(activity).setTitle("App updates · ${BuildConfig.VERSION_NAME}")
+            .setView(fields).setNegativeButton("Close", null).setPositiveButton("Check now", null)
+            .setNeutralButton("Notifications", null).show()
         val check = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
         val notifications = dialog.getButton(AlertDialog.BUTTON_NEUTRAL)
         fun render() {
             val action = prefs.getString("action", null)
             message.text = when {
-                BuildConfig.DEBUG -> "App-Updates sind in der signierten Release-App verfügbar."
-                !enabled(activity) -> "Automatische Updates sind ausgeschaltet."
-                else -> prefs.getString("status", "Updates werden im ungetakteten WLAN geprüft.")
+                BuildConfig.DEBUG -> "App updates are available in the signed release."
+                !enabled(activity) -> "Automatic updates are off."
+                else -> prefs.getString("status", "Updates are checked over unmetered Wi-Fi.")
             }
             check.isEnabled = enabled(activity)
             check.text = when (action) {
-                "permission" -> "Erlauben"
-                "confirmation" -> "Installieren"
-                else -> "Jetzt prüfen"
+                "permission" -> "Allow"
+                "confirmation" -> "Install"
+                else -> "Check now"
             }
             notifications.visibility = if (!BuildConfig.DEBUG &&
                 activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -223,7 +223,7 @@ internal object AppUpdates {
                 }
                 else -> {
                     prefs.edit().remove("retry_after").apply()
-                    status(activity, "Prüfung eingeplant. Ein ungetaktetes WLAN muss verfügbar sein.")
+                    status(activity, "Update check scheduled. Connect to unmetered Wi-Fi.")
                     request(activity, force = true)
                 }
             }
@@ -302,13 +302,13 @@ class UpdateReceiver : BroadcastReceiver() {
                     return
                 }
                 prefs.edit().putString("confirmation", confirmation.toUri(Intent.URI_INTENT_SCHEME)).apply()
-                AppUpdates.status(context, "Android benötigt deine Bestätigung.", "confirmation")
+                AppUpdates.status(context, "Android requires confirmation.", "confirmation")
                 AppUpdates.notifyUpdate(context)
             }
             else -> {
                 AppUpdates.clearSession(context)
                 prefs.edit().putLong("retry_after", System.currentTimeMillis() + 24 * 60 * 60 * 1000L).apply()
-                AppUpdates.status(context, "Update nicht installiert. Du kannst es erneut versuchen.")
+                AppUpdates.status(context, "The update was not installed. You can try again.")
             }
         }
     }
