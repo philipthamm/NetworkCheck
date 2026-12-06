@@ -6,9 +6,9 @@ NetworkCheck checks Wi-Fi, internet access, IPv4, IPv6, home services, DNS, and 
 
 ## Screenshots
 
-| Checking at launch | Results | After changing settings |
-| --- | --- | --- |
-| <img src="docs/screenshots/checking.png" width="220" alt="Connectivity results appear while the app searches for the Home Service"> | <img src="docs/screenshots/results.png" width="220" alt="Check results and a green Home Service indicator"> | <img src="docs/screenshots/unchecked.png" width="220" alt="Gray dashed circles for checks whose settings changed"> |
+| Checking at launch | Results | Rechecking after a Home Service update | After editing local settings |
+| --- | --- | --- | --- |
+| <img src="docs/screenshots/checking.png" width="220" alt="Connectivity results appear while the app searches for the Home Service"> | <img src="docs/screenshots/results.png" width="220" alt="Check results and a green Home Service indicator"> | <img src="docs/screenshots/rechecking.png" width="220" alt="Home services being checked again after the app receives updated server settings"> | <img src="docs/screenshots/unchecked.png" width="220" alt="Gray dashed circles for checks whose local settings changed"> |
 
 | Copyable result details | IPv6 connectivity failure | Local settings | Server-managed settings |
 | --- | --- | --- | --- |
@@ -30,7 +30,7 @@ NetworkCheck checks Wi-Fi, internet access, IPv4, IPv6, home services, DNS, and 
 
 Install the [home configuration server](server/README.md) to give everyone on your Wi-Fi the same DNS test hostname and home service checks. The app checks the remembered server on launch and scans when it needs to discover an address. Tap the home service icon in the header to open **Home Service**. The search icon on that page starts a fresh LAN scan.
 
-A gray dot indicates that the app is checking for the server or that Wi-Fi is disconnected. Green means the server is reachable. When it is offline, the app uses the settings last received on a known Wi-Fi access point and shows a red dot. On other networks it uses local settings. Edit the JSON file on the server to change the shared values.
+A gray dot indicates that the app is checking for the server or that Wi-Fi is disconnected. Green means the server is reachable. When it is offline, the app uses the settings last received on a known Wi-Fi access point and shows a red dot. On other networks it uses local settings. Edit the JSON file on the server to change the shared values. When the app detects a change to the active settings from the Home Service, it runs the checks again as soon as the app is open and any active run finishes.
 
 ## Sync check results
 

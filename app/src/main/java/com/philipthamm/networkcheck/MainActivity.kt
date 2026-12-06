@@ -393,7 +393,7 @@ class MainActivity : Activity() {
         homeState.value = next
         showHomeDot()
         settingsScreen?.showConfiguration(effectiveSettings, next)
-        if (running == null && previous != effectiveSettings) clearConfigurationResults()
+        if (running == null && previous != effectiveSettings) lastCheckAt = null
         scheduleCheck()
     }
 
@@ -472,6 +472,11 @@ class MainActivity : Activity() {
             Check.entries.filter { results.getValue(it).status == Status.RUNNING }.forEach {
                 update(it, Result(Status.FAIL, "Timed out."))
             }
+            if (snapshot != effectiveSettings) {
+                lastCheckAt = null
+                endRun()
+                return@launch
+            }
             if (binding != null && checkingNetwork == wifi.current() && wifi.identity(network)?.ssid == binding.ssid) {
                 if (runCatching { history.record(binding, results, System.currentTimeMillis()) }.isFailure) {
                     Toast.makeText(this@MainActivity, "Could not save the test results.", Toast.LENGTH_SHORT).show()
@@ -479,7 +484,6 @@ class MainActivity : Activity() {
                 homeScreen?.let(::updateHomeScreen)
                 syncHome()
             }
-            if (snapshot != effectiveSettings) clearConfigurationResults()
             lastCheckAt = SystemClock.elapsedRealtime()
             endRun()
         }
