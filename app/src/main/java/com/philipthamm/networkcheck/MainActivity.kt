@@ -2,17 +2,23 @@ package com.philipthamm.networkcheck
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.content.SharedPreferences
 import android.content.res.ColorStateList
 import android.net.ConnectivityManager
 import android.net.Network
+import android.net.Uri
 import android.net.nsd.NsdManager
 import android.os.Bundle
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
@@ -43,7 +49,12 @@ class MainActivity : Activity() {
     private lateinit var store: SettingsStore
     private lateinit var checkNow: Button
     private lateinit var settingsButton: View
+    private lateinit var homeButton: View
     private lateinit var homeDot: View
+    private lateinit var githubButton: View
+    private lateinit var updateDot: View
+    private var homeDialog: AlertDialog? = null
+    private val updateListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> showUpdateDot() }
     private var localSettings = Settings()
     private var home = HomeConfiguration(status = "No server found")
     private val effectiveSettings get() = home.settings ?: localSettings
@@ -81,11 +92,14 @@ class MainActivity : Activity() {
         super.onStart()
         foreground = true
         refreshHome()
+        AppUpdates.prefs(this).registerOnSharedPreferenceChangeListener(updateListener)
+        showUpdateDot()
     }
 
     override fun onStop() {
         foreground = false
         homeRefresh?.cancel()
+        AppUpdates.prefs(this).unregisterOnSharedPreferenceChangeListener(updateListener)
         super.onStop()
     }
 
@@ -110,19 +124,13 @@ class MainActivity : Activity() {
             addView(text(getString(R.string.app_name), 29f, bold = true).apply {
                 setAccessibilityHeading(true)
             }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-            settingsButton = iconButton(R.drawable.ic_settings, "Settings", ::showSettings)
-            addView(FrameLayout(this@MainActivity).apply {
-                addView(settingsButton, FrameLayout.LayoutParams(dp(48), dp(48)))
-                homeDot = View(this@MainActivity).apply {
-                    background = panel(0xff35a85c.toInt(), 5)
-                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                }
-                addView(homeDot, FrameLayout.LayoutParams(dp(10), dp(10), Gravity.TOP or Gravity.END).apply {
-                    topMargin = dp(2)
-                    marginEnd = dp(2)
-                })
-            })
+            homeDot = View(this@MainActivity)
+            updateDot = View(this@MainActivity).apply { background = panel(BADGE_GREEN, 5) }
+            homeButton = addHeaderButton(R.drawable.ic_home_service, "Home configuration", homeDot, ::showHomeDialog)
+            settingsButton = addHeaderButton(R.drawable.ic_settings, "Settings", action = ::showSettings)
+            githubButton = addHeaderButton(R.drawable.ic_github, "GitHub repository", updateDot, ::openGithub)
             showHomeDot()
+            showUpdateDot()
         })
 
         val list = column().apply { setPadding(0, dp(18), 0, dp(12)) }
@@ -162,11 +170,62 @@ class MainActivity : Activity() {
         setContentView(root)
     }
 
+    private fun LinearLayout.addHeaderButton(
+        icon: Int, label: String, badge: View? = null, action: () -> Unit,
+    ): ImageButton {
+        val button = iconButton(icon, label, action).apply {
+            imageTintList = ColorStateList.valueOf(MUTED)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            val backgroundValue = TypedValue()
+            theme.resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, backgroundValue, true)
+            setBackgroundResource(backgroundValue.resourceId)
+        }
+        addView(FrameLayout(this@MainActivity).apply {
+            addView(button, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            if (badge != null) {
+                badge.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                addView(badge, FrameLayout.LayoutParams(dp(9), dp(9), Gravity.TOP or Gravity.END).apply {
+                    topMargin = dp(7)
+                    marginEnd = dp(7)
+                })
+            }
+        }, LinearLayout.LayoutParams(dp(48), dp(48)))
+        return button
+    }
+
     private fun showHomeDot() {
-        val managed = home.settings != null
-        homeDot.visibility = if (managed) View.VISIBLE else View.GONE
-        settingsButton.contentDescription =
-            if (managed) "Settings, home configuration server connected" else "Settings"
+        homeDot.background = panel(if (home.settings == null) BADGE_RED else BADGE_GREEN, 5)
+        homeButton.contentDescription = "Home configuration, ${home.status}"
+        homeDialog?.setMessage(home.status)
+    }
+
+    private fun showHomeDialog() {
+        val dialog = AlertDialog.Builder(this).setTitle("Home configuration")
+            .setMessage(home.status)
+            .setNeutralButton("Scan", null)
+            .setPositiveButton("Close", null)
+            .show()
+        homeDialog = dialog
+        dialog.setOnDismissListener { homeDialog = null }
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener { refreshHome() }
+    }
+
+    private fun showUpdateDot() {
+        val version = AppUpdates.availableVersion(this)
+        updateDot.visibility = if (version == null) View.GONE else View.VISIBLE
+        githubButton.contentDescription =
+            if (version == null) "GitHub repository" else "Open version $version on GitHub"
+    }
+
+    private fun openGithub() {
+        val version = AppUpdates.availableVersion(this)
+        val url = if (version == null) REPOSITORY else "$RELEASES/tag/v$version"
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(this, "No app can open the GitHub link.", Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun wifiChanged() {
@@ -293,6 +352,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        homeDialog?.dismiss()
         settingsScreen?.close()
         scope.cancel()
         wifi.close()
@@ -349,3 +409,6 @@ class MainActivity : Activity() {
             .setPositiveButton("Close", null).show()
     }
 }
+
+private const val BADGE_GREEN = 0xff35a85c.toInt()
+private const val BADGE_RED = 0xffcf524c.toInt()

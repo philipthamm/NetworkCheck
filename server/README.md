@@ -15,7 +15,7 @@ curl --fail http://127.0.0.1:8769/config.json
 
 The installer registers a systemd service and an Avahi advertisement. The initial configuration uses `example.com` and an empty service list. Re-running the installer updates the server files and preserves the existing configuration. The server listens on TCP 8769. The phone needs IPv4 access to the server and mDNS on the same link. Keep both services on trusted LAN interfaces. Anyone on that network can read the configuration in plaintext and can advertise a competing service. Keep credentials, tokens, private keys, and sensitive values out of the JSON. Do not forward the service to the internet.
 
-On the phone, open NetworkCheck or tap **Home configuration** in **Settings** to scan manually. A green dot above the gear means a valid configuration was loaded. The app refreshes periodically while open and restores local settings if the server is unavailable or Wi-Fi changes.
+On the phone, open NetworkCheck or tap the home service icon in the header and choose **Scan**. A green dot on the icon means the app loaded a valid configuration. A red dot means the app is using local settings. The app refreshes periodically while open and restores local settings if the server is unavailable or Wi-Fi changes.
 
 ## Write the configuration
 

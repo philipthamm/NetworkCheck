@@ -43,6 +43,9 @@ internal object AppUpdates {
 
     fun enabled(context: Context): Boolean = !BuildConfig.DEBUG && prefs(context).getBoolean("enabled", true)
 
+    fun availableVersion(context: Context): String? =
+        prefs(context).getString("available_version", null)?.takeIf { newerVersion(it, BuildConfig.VERSION_NAME) }
+
     fun setEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean("enabled", enabled).apply()
         if (enabled) {
@@ -66,7 +69,7 @@ internal object AppUpdates {
     }
 
     fun request(context: Context, force: Boolean = false) {
-        if (!enabled(context)) return
+        if (BuildConfig.DEBUG) return
         val prefs = prefs(context)
         val scheduler = context.getSystemService(JobScheduler::class.java)
         if (!force && System.currentTimeMillis() - prefs.getLong("checked", 0) in 0 until 15 * 60 * 1000L) return
@@ -84,8 +87,9 @@ internal object AppUpdates {
 
     fun run(context: Context, source: ReleaseSource, cancelled: AtomicBoolean) {
         val prefs = prefs(context)
-        fun active() = !cancelled.get() && !Thread.currentThread().isInterrupted && enabled(context)
-        if (!active() || prefs.getLong("retry_after", 0) > System.currentTimeMillis()) return
+        fun active() = !cancelled.get() && !Thread.currentThread().isInterrupted
+        fun installing() = active() && enabled(context)
+        if (!active() || (enabled(context) && prefs.getLong("retry_after", 0) > System.currentTimeMillis())) return
         val installer = context.packageManager.packageInstaller
         val current = prefs.getInt("session", -1)
         if (current >= 0) {
@@ -95,10 +99,12 @@ internal object AppUpdates {
             clearSession(context, abandon = true)
         }
         try {
-            val result = source.latest()
+            val result = source.latest()?.takeIf { newerVersion(it.version, BuildConfig.VERSION_NAME) }
             if (!active()) return
-            prefs.edit().putLong("checked", System.currentTimeMillis()).apply()
-            if (result == null || !newerVersion(result.version, BuildConfig.VERSION_NAME)) {
+            prefs.edit().putLong("checked", System.currentTimeMillis())
+                .putString("available_version", result?.version).apply()
+            if (!installing()) return
+            if (result == null) {
                 status(context, "The app is up to date.")
                 return
             }
@@ -110,8 +116,8 @@ internal object AppUpdates {
             val apk = File.createTempFile("update-", ".apk", context.cacheDir)
             try {
                 status(context, "Downloading version ${result.version}…")
-                source.download(result, apk, ::active)
-                if (!active()) return
+                source.download(result, apk, ::installing)
+                if (!installing()) return
                 verifyUpdateApk(context, apk, result)
                 val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
                 params.setAppPackageName(context.packageName)
@@ -125,13 +131,13 @@ internal object AppUpdates {
                             apk.inputStream().use { input -> input.copyTo(output) }
                             session.fsync(output)
                         }
-                        if (!active()) return
+                        if (!installing()) return
                         check(prefs.edit().putInt("session", id).putLong("session_time", System.currentTimeMillis()).commit())
                         val resultIntent = Intent(context, UpdateReceiver::class.java)
                             .setAction(INSTALL_RESULT).putExtra("owned_session", id)
                         val callback = PendingIntent.getBroadcast(context, id, resultIntent,
                             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE)
-                        if (!active()) return
+                        if (!installing()) return
                         status(context, "Installing version ${result.version}…")
                         session.commit(callback.intentSender)
                         committed = true
@@ -146,7 +152,7 @@ internal object AppUpdates {
                 apk.delete()
             }
         } catch (_: Exception) {
-            if (active()) status(context, "The update could not be completed. The app will try again later.")
+            if (installing()) status(context, "The update could not be completed. The app will try again later.")
         }
     }
 
@@ -244,7 +250,7 @@ class UpdateJob : JobService() {
 
     override fun onStartJob(params: JobParameters): Boolean {
         val network = params.network ?: return false
-        if (running != null || !AppUpdates.enabled(this)) return false
+        if (running != null || BuildConfig.DEBUG) return false
         val token = AtomicBoolean()
         cancelled = token
         running = params

@@ -8,7 +8,7 @@ NetworkCheck checks Wi-Fi, internet access, IPv4, IPv6, home services, DNS, and 
 
 | Before a check | Checking | Results |
 | --- | --- | --- |
-| <img src="docs/screenshots/unchecked.png" width="220" alt="Check list with gray dashed circles for unchecked rows"> | <img src="docs/screenshots/checking.png" width="220" alt="Check list with progress indicators"> | <img src="docs/screenshots/results.png" width="220" alt="Check results and green configuration indicator above the settings gear"> |
+| <img src="docs/screenshots/unchecked.png" width="220" alt="Gray dashed circles for unchecked rows and a red home configuration indicator"> | <img src="docs/screenshots/checking.png" width="220" alt="Check list with progress indicators"> | <img src="docs/screenshots/results.png" width="220" alt="Check results and a green indicator on the home configuration icon"> |
 
 | Result details | Local settings | Server-managed settings |
 | --- | --- | --- |
@@ -18,11 +18,15 @@ NetworkCheck checks Wi-Fi, internet access, IPv4, IPv6, home services, DNS, and 
 | --- | --- | --- |
 | <img src="docs/screenshots/add-service.png" width="220" alt="Dialog for adding a TCP service check"> | <img src="docs/screenshots/discover.png" width="220" alt="mDNS service type selection"> | <img src="docs/screenshots/updates.png" width="220" alt="Automatic app update settings"> |
 
+| Home configuration status | Update available |
+| --- | --- |
+| <img src="docs/screenshots/home-status.png" width="220" alt="Home configuration status dialog with a Scan button"> | <img src="docs/screenshots/update-available.png" width="220" alt="A green update indicator on the GitHub icon"> |
+
 ## Share settings on your home network
 
-Install the [home configuration server](server/README.md) to give everyone on your Wi-Fi the same DNS test hostname and home service checks. The app scans when opened and refreshes while in use. Tap **Home configuration** in **Settings** to scan immediately.
+Install the [home configuration server](server/README.md) to give everyone on your Wi-Fi the same DNS test hostname and home service checks. The app scans when opened and refreshes while in use. Tap the home service icon in the header to view its status or scan immediately.
 
-A green dot above the gear means a server configuration is active. Edit the JSON file on the server to change these shared values. When the server is unavailable or you leave the network, the app uses your saved local settings.
+A green dot on the home service icon means a server configuration is active. A red dot means the app is using local settings. Edit the JSON file on the server to change the shared values.
 
 ## Set up home services
 
@@ -61,13 +65,13 @@ With each feature change, capture the affected screens and states in the gallery
 adb -s emulator-5554 exec-out screencap -p > docs/screenshots/unchecked.png
 ```
 
-Use the serial shown by `adb devices`, replace the filename for each state, and check the rendered gallery before submitting the feature.
+Use the serial shown by `adb devices`, replace the filename for each state, and check the rendered gallery before submitting the feature. Capture the GitHub update indicator from an older signed build with a newer release available.
 
 ## App updates
 
 Install `NetworkCheck.apk` from the [GitHub releases](https://github.com/philipthamm/NetworkCheck/releases/latest).
 
-The signed release app checks for updates over unmetered Wi-Fi at startup and periodically in the background. It verifies the APK size, SHA-256 digest, package name, version, and signature before installation. Android may ask you to allow the installation source or approve an individual update. In **Settings → App updates**, you can check manually or turn automatic updates on or off.
+The signed release checks for a newer version over unmetered Wi-Fi at startup. The GitHub icon opens the repository and shows a green dot when it links to a newer release. Automatic updates also check periodically in the background. The app verifies the APK size, SHA-256 digest, package name, version, and signature before installation. Android may ask you to allow the installation source or approve an individual update. In **Settings → App updates**, you can check manually or turn automatic updates on or off.
 
 The original debug APK uses a different signature. To switch to the signed release, uninstall the debug app first. Uninstalling clears that app's local settings.
 
