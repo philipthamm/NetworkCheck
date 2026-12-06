@@ -20,6 +20,7 @@ import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -29,6 +30,9 @@ import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 internal object AppUpdates {
     const val INSTALL_RESULT = "com.philipthamm.networkcheck.INSTALL_RESULT"
@@ -50,7 +54,7 @@ internal object AppUpdates {
         prefs(context).edit().putBoolean("enabled", enabled).apply()
         if (enabled) {
             schedule(context)
-            request(context, force = true)
+            request(context)
         } else {
             context.getSystemService(JobScheduler::class.java).apply {
                 cancel(PERIODIC)
@@ -68,14 +72,36 @@ internal object AppUpdates {
         }
     }
 
-    fun request(context: Context, force: Boolean = false) {
+    fun request(context: Context) {
         if (BuildConfig.DEBUG) return
-        val prefs = prefs(context)
         val scheduler = context.getSystemService(JobScheduler::class.java)
-        if (!force && System.currentTimeMillis() - prefs.getLong("checked", 0) in 0 until 15 * 60 * 1000L) return
         if (scheduler.getPendingJob(NOW) == null) {
             scheduler.schedule(job(context, NOW).setMinimumLatency(0).build())
         }
+    }
+
+    suspend fun checkOnOpen(context: Context) {
+        if (BuildConfig.DEBUG) return
+        val network = context.getSystemService(ConnectivityManager::class.java).activeNetwork
+        if (network == null) {
+            request(context)
+            return
+        }
+        val result = try {
+            withContext(Dispatchers.IO) {
+                ReleaseSource(network).latest()?.takeIf { newerVersion(it.version, BuildConfig.VERSION_NAME) }
+            }
+        } catch (failure: CancellationException) {
+            throw failure
+        } catch (_: Exception) {
+            return
+        }
+        val state = prefs(context)
+        state.edit().putLong("checked", System.currentTimeMillis())
+            .putString("available_version", result?.version).apply()
+        if (!enabled(context)) return
+        if (result != null) request(context)
+        else if (state.getInt("session", -1) < 0) status(context, "The app is up to date.")
     }
 
     private fun job(context: Context, id: Int) = JobInfo.Builder(id, ComponentName(context, UpdateJob::class.java))
@@ -205,7 +231,7 @@ internal object AppUpdates {
             message.text = when {
                 BuildConfig.DEBUG -> "App updates are available in the signed release."
                 !enabled(activity) -> "Automatic updates are off."
-                else -> prefs.getString("status", "Updates are checked over unmetered Wi-Fi.")
+                else -> prefs.getString("status", "Automatic downloads use unmetered Wi-Fi.")
             }
             check.isEnabled = enabled(activity)
             check.text = when (action) {
@@ -230,7 +256,7 @@ internal object AppUpdates {
                 else -> {
                     prefs.edit().remove("retry_after").apply()
                     status(activity, "Update check scheduled. Connect to unmetered Wi-Fi.")
-                    request(activity, force = true)
+                    request(activity)
                 }
             }
         }

@@ -8,37 +8,37 @@ NetworkCheck checks Wi-Fi, internet access, IPv4, IPv6, home services, DNS, and 
 
 | Before a check | Checking | Results |
 | --- | --- | --- |
-| <img src="docs/screenshots/unchecked.png" width="220" alt="Gray dashed circles for unchecked rows and a red home configuration indicator"> | <img src="docs/screenshots/checking.png" width="220" alt="Check list with progress indicators"> | <img src="docs/screenshots/results.png" width="220" alt="Check results and a green indicator on the home configuration icon"> |
+| <img src="docs/screenshots/unchecked.png" width="220" alt="Gray dashed circles for unchecked rows and a gray Home Service indicator during startup"> | <img src="docs/screenshots/checking.png" width="220" alt="Check list with progress indicators"> | <img src="docs/screenshots/results.png" width="220" alt="Check results and a green Home Service indicator"> |
 
-| Result details | Local settings | Server-managed settings |
-| --- | --- | --- |
-| <img src="docs/screenshots/details.png" width="220" alt="Details for a diagnostic check"> | <img src="docs/screenshots/settings-local.png" width="220" alt="Local settings with home configuration scan and editable checks"> | <img src="docs/screenshots/settings-managed.png" width="220" alt="Read-only DNS and service settings supplied by the home configuration server"> |
+| Result details | IPv6 fallback | Local settings | Server-managed settings |
+| --- | --- | --- | --- |
+| <img src="docs/screenshots/details.png" width="220" alt="Details for a diagnostic check"> | <img src="docs/screenshots/ipv6-details.png" width="220" alt="IPv6 passes through the second HTTPS destination after the first connection fails"> | <img src="docs/screenshots/settings-local.png" width="220" alt="Local settings with home configuration scan and editable checks"> | <img src="docs/screenshots/settings-managed.png" width="220" alt="Read-only DNS and service settings supplied by the home configuration server"> |
 
 | Add a service | Discover a service | App updates |
 | --- | --- | --- |
 | <img src="docs/screenshots/add-service.png" width="220" alt="Dialog for adding a TCP service check"> | <img src="docs/screenshots/discover.png" width="220" alt="mDNS service type selection"> | <img src="docs/screenshots/updates.png" width="220" alt="Automatic app update settings"> |
 
-| Home configuration and shared history | Update available |
-| --- | --- |
-| <img src="docs/screenshots/home-status.png" width="220" alt="Home configuration dialog with the active settings and recent checks from all users"> | <img src="docs/screenshots/update-available.png" width="220" alt="A green update indicator on the GitHub icon"> |
+| Home Service and shared history | Filtered history | Update available |
+| --- | --- | --- |
+| <img src="docs/screenshots/home-status.png" width="220" alt="Home Service page with the active settings and recent checks from all users"> | <img src="docs/screenshots/history-filtered.png" width="220" alt="Home Service history filtered by IPv6 status and a search query"> | <img src="docs/screenshots/update-available.png" width="220" alt="A green update indicator on the GitHub icon"> |
 
 | Wi-Fi identification | Offline result queue | Empty server history |
 | --- | --- | --- |
-| <img src="docs/screenshots/wifi-identification.png" width="220" alt="Home configuration dialog explaining the precise location permission"> | <img src="docs/screenshots/results-queued.png" width="220" alt="Saved server settings with a result waiting to sync"> | <img src="docs/screenshots/history-empty.png" width="220" alt="Home configuration dialog when the server has no logged checks yet"> |
+| <img src="docs/screenshots/wifi-identification.png" width="220" alt="Home Service page explaining the precise location permission"> | <img src="docs/screenshots/results-queued.png" width="220" alt="Saved server settings with a result waiting to sync"> | <img src="docs/screenshots/history-empty.png" width="220" alt="Home Service page when the server has no logged checks yet"> |
 
 ## Share settings on your home network
 
-Install the [home configuration server](server/README.md) to give everyone on your Wi-Fi the same DNS test hostname and home service checks. The app scans when opened and refreshes while in use. Tap the home service icon in the header to view its status or scan immediately.
+Install the [home configuration server](server/README.md) to give everyone on your Wi-Fi the same DNS test hostname and home service checks. The app checks the remembered server on launch and scans when it needs to discover an address. Tap the home service icon in the header to open **Home Service**. The search icon on that page starts a fresh LAN scan.
 
-A green dot on the home service icon means the server is reachable. When it is offline, the app uses the settings last received on a known Wi-Fi access point and shows a red dot. On other networks it uses local settings. Edit the JSON file on the server to change the shared values.
+A gray dot indicates that the app is checking for the server or that Wi-Fi is disconnected. Green means the server is reachable. When it is offline, the app uses the settings last received on a known Wi-Fi access point and shows a red dot. On other networks it uses local settings. Edit the JSON file on the server to change the shared values.
 
 ## Sync check results
 
-Allow precise location from the home configuration dialog so Android can provide the Wi-Fi name and access point. The app uses that information to remember where it found the server. On a familiar network it saves each eligible result, even if the server is offline. It sends pending results only when it rediscovers the same server on that Wi-Fi while open. The home configuration dialog shows how many are waiting.
+Allow precise location from **Home Service** so Android can provide the Wi-Fi name and access point. The app uses that information to remember where it found the server. On a familiar network it saves each eligible result, even if the server is offline. It sends pending results only when it verifies the same server on that Wi-Fi while open. **Home Service** shows how many are waiting.
 
 **Check Now** always runs the checks. The app records unchanged sets of statuses at most once every five minutes for each Wi-Fi and server pairing. A change to any check status is recorded immediately. A result includes the Wi-Fi name, check time, and seven check statuses. The access point identifier stays on the device.
 
-Tap the home service icon to view the server's current configuration and up to 20 recent reports from all users. The history shows the check time and each status. It omits users' names, Wi-Fi names, and report identifiers. Any client on the trusted LAN can read this history. Install the latest home service to enable it.
+**Home Service** shows the current configuration and up to 20 recent reports from all users. Find a report by date, time, or a phrase such as `IPv6 Failed`. Choose a check and a status to narrow the results. With **All checks** selected, the status filter matches any check in the report. The history shows only times and check statuses. Any client on the trusted LAN can read it.
 
 ## Set up home services
 
@@ -52,7 +52,7 @@ When using local settings, open **Settings** and add a name and a target for eac
 
 All checks use the connected Wi-Fi network. When Wi-Fi is unavailable, the app skips the dependent checks.
 
-The IPv4 and IPv6 checks connect to Cloudflare's public IP addresses over HTTPS. An HTTP response after successful TLS verification confirms connectivity for that IP family. One successful connection passes the internet check.
+The IPv4 and IPv6 checks connect to Cloudflare's public IP addresses over HTTPS. The IPv6 check tries Google Public DNS over HTTPS if the Cloudflare attempt fails. An HTTP response after successful TLS verification confirms connectivity for that IP family. One successful connection passes the internet check. The IPv6 result shows whether Wi-Fi has an IPv6 address and route beyond the local link when neither test destination responds.
 
 DNS and DNSv6 use Android's system resolver to query A and AAAA records for a configurable hostname. DNSv6 details also show whether an IPv6 DNS server configured by the Wi-Fi network responds to a direct query for `example.com`. The app skips the direct query when Android Private DNS is active or set to strict mode, or when the network provides no IPv6 DNS server address.
 
@@ -83,7 +83,7 @@ Use the serial shown by `adb devices`, replace the filename for each state, and 
 
 Install `NetworkCheck.apk` from the [GitHub releases](https://github.com/philipthamm/NetworkCheck/releases/latest).
 
-The signed release checks for a newer version over unmetered Wi-Fi at startup. The GitHub icon opens the repository and shows a green dot when it links to a newer release. Automatic updates also check periodically in the background. The app verifies the APK size, SHA-256 digest, package name, version, and signature before installation. Android may ask you to allow the installation source or approve an individual update. In **Settings → App updates**, you can check manually or turn automatic updates on or off.
+The signed release checks for a newer version immediately when opened using Android's active internet connection. The GitHub icon opens the repository and shows a green dot when it links to a newer release. Automatic downloads and periodic background checks use unmetered Wi-Fi. The app verifies the APK size, SHA-256 digest, package name, version, and signature before installation. Android may ask you to allow the installation source or approve an individual update. In **Settings → App updates**, you can check manually or turn automatic updates on or off.
 
 The original debug APK uses a different signature. To switch to the signed release, uninstall the debug app first. Uninstalling clears that app's local settings.
 

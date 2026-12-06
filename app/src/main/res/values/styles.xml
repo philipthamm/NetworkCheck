@@ -2,6 +2,7 @@
     <color name="pt_launcher_background">#E9E4D3</color>
     <string name="app_name">NetworkCheck</string>
     <string name="check_now">Check Now</string>
+    <string name="allow_precise_location">Allow precise location</string>
     <style name="Theme.NetworkCheck" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:fontFamily">sans</item>
         <item name="android:windowBackground">#101719</item>

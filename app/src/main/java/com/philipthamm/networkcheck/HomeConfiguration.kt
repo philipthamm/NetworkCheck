@@ -1,6 +1,7 @@
 package com.philipthamm.networkcheck
 
 import android.net.IpPrefix
+import android.net.InetAddresses
 import android.net.LinkProperties
 import android.net.Network
 import android.os.SystemClock
@@ -26,6 +27,7 @@ internal data class HomeConfiguration(
     val online: Boolean = false,
     val serverId: String? = null,
     val server: HomeServer? = null,
+    val rememberedEndpoint: URI? = null,
 )
 
 internal data class HomeServer(val id: String, val results: URI, val document: String)
@@ -33,12 +35,27 @@ internal data class HomeServer(val id: String, val results: URI, val document: S
 internal data class HomeReport(val checkedAt: Long, val checks: Map<Check, Status>)
 
 internal class HomeConfigurationSource(private val discovery: Discovery) {
+    suspend fun reconnect(network: Network, previous: HomeConfiguration?, link: LinkProperties?): HomeConfiguration? {
+        val expected = previous?.serverId ?: return null
+        val endpoint = previous.server?.results ?: previous.rememberedEndpoint ?: return null
+        if (endpoint.scheme != "http" || endpoint.port !in 1..65535 || endpoint.rawUserInfo != null) return null
+        val address = runCatching { InetAddresses.parseNumericAddress(endpoint.host) }.getOrNull()
+        if (address !is Inet4Address || !isOnLink(address, prefixes(link))) return null
+        return try {
+            val base = URI("http", null, address.hostAddress, endpoint.port, "/", null, null)
+            load(network, base, 1_000).takeIf { it.serverId == expected }
+        } catch (failure: CancellationException) {
+            throw failure
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     suspend fun find(network: Network, link: () -> LinkProperties?): HomeConfiguration {
         return try {
             val providers = discovery.find(network, "_networkcheck._tcp")
             if (providers.size > 16) return HomeConfiguration(status = "Multiple servers found")
-            val prefixes = link()?.linkAddresses.orEmpty().filter { it.address is Inet4Address }
-                .map { IpPrefix(it.address, it.prefixLength) }
+            val prefixes = prefixes(link())
             val candidates = coroutineScope {
                 providers.map { provider -> async { resolve(network, provider, prefixes) } }
                     .awaitAll().filterNotNull().distinct()
@@ -61,15 +78,22 @@ internal class HomeConfigurationSource(private val discovery: Discovery) {
         } catch (_: IOException) {
             null
         } ?: return null
-        val address = info.hostAddresses.filterIsInstance<Inet4Address>().firstOrNull { address ->
-            !address.isLoopbackAddress && !address.isAnyLocalAddress && !address.isMulticastAddress &&
-                prefixes.any { it.contains(address) }
-        } ?: return null
+        val address = info.hostAddresses.filterIsInstance<Inet4Address>()
+            .firstOrNull { isOnLink(it, prefixes) } ?: return null
         return URI("http", null, address.hostAddress, info.port, "/", null, null)
     }
 
-    private suspend fun load(network: Network, base: URI): HomeConfiguration = withContext(Dispatchers.IO) {
+    private fun prefixes(link: LinkProperties?) = link?.linkAddresses.orEmpty()
+        .filter { it.address is Inet4Address }.map { IpPrefix(it.address, it.prefixLength) }
+
+    private fun isOnLink(address: Inet4Address, prefixes: List<IpPrefix>) =
+        !address.isLoopbackAddress && !address.isAnyLocalAddress && !address.isMulticastAddress &&
+            prefixes.any { it.contains(address) }
+
+    private suspend fun load(network: Network, base: URI, timeout: Int = 2_500): HomeConfiguration = withContext(Dispatchers.IO) {
         val connection = connect(network, base.resolve("config.json").toURL())
+        connection.connectTimeout = timeout
+        connection.readTimeout = timeout
         try {
             val document = connection.readJson()
             val id = connection.getHeaderField(SERVER_ID_HEADER)?.takeIf {
