@@ -5,6 +5,8 @@ After=network.target
 [Service]
 ExecStart=/usr/bin/python3 -B /usr/local/lib/networkcheck/networkcheck-server.py
 DynamicUser=yes
+StateDirectory=networkcheck
+StateDirectoryMode=0700
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes

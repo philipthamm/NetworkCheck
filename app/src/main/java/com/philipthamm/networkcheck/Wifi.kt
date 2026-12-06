@@ -1,19 +1,29 @@
 package com.philipthamm.networkcheck
 
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.pm.PackageManager
+import android.location.LocationManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.net.wifi.WifiInfo
 import android.os.Handler
 import android.os.Looper
 
+internal data class WifiIdentity(val ssid: String, val accessPoint: String)
+
 internal class Wifi(
+    private val context: Context,
     private val connectivity: ConnectivityManager,
     private val available: () -> Unit,
     private val lost: (Network) -> Unit,
 ) : AutoCloseable {
     private val networks = linkedSetOf<Network>()
-    private val callback = object : ConnectivityManager.NetworkCallback() {
+    private val identities = mutableMapOf<Network, WifiIdentity>()
+    private val callback = object : ConnectivityManager.NetworkCallback(FLAG_INCLUDE_LOCATION_INFO) {
         override fun onAvailable(network: Network) {
             networks.add(network)
             available()
@@ -21,17 +31,42 @@ internal class Wifi(
 
         override fun onLost(network: Network) {
             networks.remove(network)
+            identities.remove(network)
             lost(network)
         }
+
+        @SuppressLint("MissingPermission") // The callback redacts Wi-Fi identifiers when access is unavailable.
+        override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+            val info = capabilities.transportInfo as? WifiInfo
+            val ssid = info?.ssid?.removeSurrounding("\"")?.takeIf { it.isNotEmpty() && it != "<unknown ssid>" }
+            val accessPoint = info?.bssid?.takeIf { it.isNotEmpty() && it != "02:00:00:00:00:00" }
+            val previous = identities[network]
+            if (ssid == null || accessPoint == null) identities.remove(network)
+            else identities[network] = WifiIdentity(ssid, accessPoint)
+            if (previous != identities[network]) available()
+        }
+    }
+    private val request = NetworkRequest.Builder()
+        .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+        .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+        .build()
+
+    init { register() }
+
+    val canIdentify: Boolean
+        get() = context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED && context.getSystemService(LocationManager::class.java).isLocationEnabled
+
+    fun identity(network: Network?): WifiIdentity? = if (canIdentify) identities[network] else null
+
+    fun refreshIdentity() {
+        connectivity.unregisterNetworkCallback(callback)
+        networks.clear()
+        identities.clear()
+        register()
     }
 
-    init {
-        val request = NetworkRequest.Builder()
-            .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
-            .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
-            .build()
-        connectivity.registerNetworkCallback(request, callback, Handler(Looper.getMainLooper()))
-    }
+    private fun register() = connectivity.registerNetworkCallback(request, callback, Handler(Looper.getMainLooper()))
 
     fun current(): Network? {
         val active = connectivity.activeNetwork

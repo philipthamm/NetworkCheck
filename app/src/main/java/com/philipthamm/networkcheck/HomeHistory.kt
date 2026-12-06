@@ -1,0 +1,96 @@
+package com.philipthamm.networkcheck
+
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+import java.io.File
+import java.util.UUID
+import org.json.JSONArray
+import org.json.JSONObject
+
+internal data class HomeBinding(val ssid: String, val serverId: String) {
+    val arguments get() = arrayOf(ssid, serverId)
+}
+
+internal data class PendingReport(val id: String, val data: JSONObject)
+
+internal fun shouldRecord(now: Long, lastTime: Long, statuses: String, lastStatuses: String): Boolean =
+    statuses != lastStatuses || now < lastTime || now - lastTime >= 5 * 60 * 1000L
+
+internal class HomeHistory(context: Context) : SQLiteOpenHelper(
+    context, File(context.noBackupFilesDir, "home-history.db").absolutePath, null, 1,
+) {
+    override fun onCreate(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE networks (ssid TEXT NOT NULL, ap TEXT NOT NULL, server TEXT NOT NULL, PRIMARY KEY (ssid, ap))")
+        db.execSQL("CREATE TABLE configs (ssid TEXT NOT NULL, server TEXT NOT NULL, document TEXT NOT NULL, PRIMARY KEY (ssid, server))")
+        db.execSQL("CREATE TABLE last_report (ssid TEXT NOT NULL, server TEXT NOT NULL, checked_at INTEGER NOT NULL, statuses TEXT NOT NULL, PRIMARY KEY (ssid, server))")
+        db.execSQL("CREATE TABLE pending (id TEXT UNIQUE NOT NULL, ssid TEXT NOT NULL, server TEXT NOT NULL, document TEXT NOT NULL)")
+    }
+
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+
+    fun remember(wifi: WifiIdentity, server: HomeServer) = transaction { db ->
+        db.execSQL("INSERT OR REPLACE INTO networks VALUES (?, ?, ?)", arrayOf(wifi.ssid, wifi.accessPoint, server.id))
+        db.execSQL("INSERT OR REPLACE INTO configs VALUES (?, ?, ?)", arrayOf(wifi.ssid, server.id, server.document))
+    }
+
+    fun cached(wifi: WifiIdentity): HomeConfiguration? = readableDatabase.rawQuery(
+        "SELECT networks.server, configs.document FROM networks JOIN configs USING (ssid, server) WHERE ssid=? AND ap=?",
+        arrayOf(wifi.ssid, wifi.accessPoint),
+    ).use { cursor ->
+        if (!cursor.moveToFirst()) null else HomeConfiguration(
+            settings = parseHomeConfiguration(cursor.getString(1)),
+            status = "Using saved server settings",
+            serverId = cursor.getString(0),
+        )
+    }
+
+    fun record(home: HomeBinding, results: Map<Check, Result>, now: Long) = transaction { db ->
+        val statuses = Check.entries.joinToString(",") { results.getValue(it).status.name }
+        val due = db.rawQuery(
+            "SELECT checked_at, statuses FROM last_report WHERE ssid=? AND server=?", home.arguments,
+        ).use { !it.moveToFirst() || shouldRecord(now, it.getLong(0), statuses, it.getString(1)) }
+        if (!due) return@transaction
+        val checks = JSONObject()
+        Check.entries.forEach { checks.put(it.name.lowercase(), results.getValue(it).status.name.lowercase()) }
+        val id = UUID.randomUUID().toString()
+        val document = JSONObject().put("id", id).put("ssid", home.ssid).put("checkedAt", now).put("checks", checks)
+        db.execSQL("INSERT INTO pending VALUES (?, ?, ?, ?)", arrayOf(id, home.ssid, home.serverId, document.toString()))
+        db.execSQL("INSERT OR REPLACE INTO last_report VALUES (?, ?, ?, ?)", arrayOf<Any>(home.ssid, home.serverId, now, statuses))
+        db.execSQL("DELETE FROM pending WHERE rowid IN (SELECT rowid FROM pending ORDER BY rowid DESC LIMIT -1 OFFSET 512)")
+    }
+
+    fun pending(home: HomeBinding): List<PendingReport> = readableDatabase.rawQuery(
+        "SELECT id, document FROM pending WHERE ssid=? AND server=? ORDER BY rowid LIMIT 32", home.arguments,
+    ).use { cursor ->
+        buildList {
+            while (cursor.moveToNext()) add(PendingReport(cursor.getString(0), JSONObject(cursor.getString(1))))
+        }
+    }
+
+    fun count(home: HomeBinding): Int = readableDatabase.rawQuery(
+        "SELECT count(*) FROM pending WHERE ssid=? AND server=?", home.arguments,
+    ).use { it.moveToFirst(); it.getInt(0) }
+
+    fun acknowledge(reports: List<PendingReport>) = transaction { db ->
+        for (report in reports) db.delete("pending", "id=?", arrayOf(report.id))
+    }
+
+    private inline fun transaction(block: (SQLiteDatabase) -> Unit) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            block(db)
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+}
+
+internal fun reportBatch(home: HomeBinding, reports: List<PendingReport>): ByteArray {
+    val entries = JSONArray()
+    reports.forEach { entries.put(it.data) }
+    return JSONObject().put("version", 1).put("serverId", home.serverId).put("reports", entries)
+        .toString().toByteArray(Charsets.UTF_8)
+}
