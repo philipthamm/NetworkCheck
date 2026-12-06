@@ -4,9 +4,33 @@
 
 NetworkCheck checks Wi-Fi, internet access, IPv4, IPv6, home services, DNS, and DNSv6 with one tap on **Check Now**. The app targets the Pixel 5 running Android 14. Tap a row to see its results.
 
+## Screenshots
+
+| Before a check | Checking | Results |
+| --- | --- | --- |
+| <img src="docs/screenshots/unchecked.png" width="220" alt="Gray dashed circles for unchecked rows and a red home configuration indicator"> | <img src="docs/screenshots/checking.png" width="220" alt="Check list with progress indicators"> | <img src="docs/screenshots/results.png" width="220" alt="Check results and a green indicator on the home configuration icon"> |
+
+| Result details | Local settings | Server-managed settings |
+| --- | --- | --- |
+| <img src="docs/screenshots/details.png" width="220" alt="Details for a diagnostic check"> | <img src="docs/screenshots/settings-local.png" width="220" alt="Local settings with home configuration scan and editable checks"> | <img src="docs/screenshots/settings-managed.png" width="220" alt="Read-only DNS and service settings supplied by the home configuration server"> |
+
+| Add a service | Discover a service | App updates |
+| --- | --- | --- |
+| <img src="docs/screenshots/add-service.png" width="220" alt="Dialog for adding a TCP service check"> | <img src="docs/screenshots/discover.png" width="220" alt="mDNS service type selection"> | <img src="docs/screenshots/updates.png" width="220" alt="Automatic app update settings"> |
+
+| Home configuration status | Update available |
+| --- | --- |
+| <img src="docs/screenshots/home-status.png" width="220" alt="Home configuration status dialog with a Scan button"> | <img src="docs/screenshots/update-available.png" width="220" alt="A green update indicator on the GitHub icon"> |
+
+## Share settings on your home network
+
+Install the [home configuration server](server/README.md) to give everyone on your Wi-Fi the same DNS test hostname and home service checks. The app scans when opened and refreshes while in use. Tap the home service icon in the header to view its status or scan immediately.
+
+A green dot on the home service icon means a server configuration is active. A red dot means the app is using local settings. Edit the JSON file on the server to change the shared values.
+
 ## Set up home services
 
-Open **Settings** and add a name and a target for each service.
+When using local settings, open **Settings** and add a name and a target for each service.
 
 - **TCP** checks whether a hostname or an IPv4 or IPv6 address accepts a connection on the specified port.
 - **HTTP(S)** requests a health URL without authentication. A status from 200 to 299 counts as success. For HTTPS, Android must trust the certificate.
@@ -33,11 +57,21 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 The Pixel 5 emulator covers the user interface and synthetic test services. Tests for Wi-Fi with mobile data available, Wi-Fi changes, IPv6 DNS transport, and mDNS on a physical Wi-Fi network still need a physical Pixel 5.
 
+### Refresh screenshots
+
+With each feature change, capture the affected screens and states in the gallery, and add captures for any new screen or state. Use an English Pixel 5 Android 14 emulator with a clean app install and synthetic service names and addresses. Use the home configuration server for the managed screens and disconnect it for the local screens.
+
+```sh
+adb -s emulator-5554 exec-out screencap -p > docs/screenshots/unchecked.png
+```
+
+Use the serial shown by `adb devices`, replace the filename for each state, and check the rendered gallery before submitting the feature. Capture the GitHub update indicator from an older signed build with a newer release available.
+
 ## App updates
 
 Install `NetworkCheck.apk` from the [GitHub releases](https://github.com/philipthamm/NetworkCheck/releases/latest).
 
-The signed release app checks for updates over unmetered Wi-Fi at startup and periodically in the background. It verifies the APK size, SHA-256 digest, package name, version, and signature before installation. Android may ask you to allow the installation source or approve an individual update. In **Settings → App updates**, you can check manually or turn automatic updates on or off.
+The signed release checks for a newer version over unmetered Wi-Fi at startup. The GitHub icon opens the repository and shows a green dot when it links to a newer release. Automatic updates also check periodically in the background. The app verifies the APK size, SHA-256 digest, package name, version, and signature before installation. Android may ask you to allow the installation source or approve an individual update. In **Settings → App updates**, you can check manually or turn automatic updates on or off.
 
 The original debug APK uses a different signature. To switch to the signed release, uninstall the debug app first. Uninstalling clears that app's local settings.
 

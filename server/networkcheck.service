@@ -1,0 +1,15 @@
+[Unit]
+Description=NetworkCheck home configuration server
+After=network.target
+
+[Service]
+ExecStart=/usr/bin/python3 -B /usr/local/lib/networkcheck/networkcheck-server.py
+DynamicUser=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_INET AF_UNIX
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

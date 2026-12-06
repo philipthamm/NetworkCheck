@@ -9,7 +9,7 @@ internal enum class Check(val label: String) {
 }
 
 internal enum class Status(val label: String) {
-    READY("Ready"), RUNNING("Running"), PASS("Passed"),
+    READY("Unchecked"), RUNNING("Running"), PASS("Passed"),
     FAIL("Failed"), WARNING("Warning"), SKIPPED("Skipped")
 }
 

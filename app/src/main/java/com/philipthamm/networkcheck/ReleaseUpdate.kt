@@ -11,7 +11,8 @@ import java.net.HttpURLConnection
 import java.net.URI
 import java.security.MessageDigest
 
-internal const val RELEASES = "https://github.com/philipthamm/NetworkCheck/releases"
+internal const val REPOSITORY = "https://github.com/philipthamm/NetworkCheck"
+internal const val RELEASES = "$REPOSITORY/releases"
 private const val RELEASE_API = "https://api.github.com/repos/philipthamm/NetworkCheck/releases/latest"
 private const val MAX_APK = 32L * 1024 * 1024
 private const val APK_NAME = "NetworkCheck.apk"

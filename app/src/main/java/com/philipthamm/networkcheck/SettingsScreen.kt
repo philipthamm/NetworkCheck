@@ -26,10 +26,13 @@ internal class SettingsScreen(
     private val wifi: Wifi,
     private val discovery: Discovery,
     private var settings: Settings,
+    private var home: HomeConfiguration,
+    private val scanHome: () -> Unit,
     private val save: (Settings) -> Boolean,
     back: () -> Unit,
 ) : AutoCloseable {
     private val content = context.column()
+    private val homeCard = context.line()
     private var search: Job? = null
     private var searchNetwork: Network? = null
     private var dialog: AlertDialog? = null
@@ -55,7 +58,12 @@ internal class SettingsScreen(
     private fun render() {
         content.removeAllViews()
         content.padding(0, 18)
-        content.addView(card("DNS test hostname", settings.dnsName, ::editDns))
+        updateHomeCard()
+        content.addView(homeCard, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+        ).apply { bottomMargin = context.dp(8) })
+        val managed = home.settings != null
+        content.addView(card("DNS test hostname", settings.dnsName, action = if (managed) null else ::editDns))
         content.addView(card("App updates", BuildConfig.VERSION_NAME) { AppUpdates.show(context) },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
                 .apply { topMargin = context.dp(8) })
@@ -65,9 +73,11 @@ internal class SettingsScreen(
             addView(context.text("Home services", 20f, bold = true).apply {
                 setAccessibilityHeading(true)
             }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            addView(context.iconButton(R.drawable.ic_search, "Find mDNS services", ::chooseType))
-            addView(context.iconButton(R.drawable.ic_add, "Add service") { editService(null) }
-                .apply { (layoutParams as LinearLayout.LayoutParams).marginStart = context.dp(8) })
+            if (!managed) {
+                addView(context.iconButton(R.drawable.ic_search, "Find mDNS services", ::chooseType))
+                addView(context.iconButton(R.drawable.ic_add, "Add service") { editService(null) }
+                    .apply { (layoutParams as LinearLayout.LayoutParams).marginStart = context.dp(8) })
+            }
         })
         if (settings.services.isEmpty()) {
             content.addView(context.text("No services configured.", 15f, MUTED).apply {
@@ -76,29 +86,55 @@ internal class SettingsScreen(
         }
 
         settings.services.forEachIndexed { index, service ->
-            content.addView(card(service.label, service.endpoint.summary) { editService(index) },
+            content.addView(card(service.label, service.endpoint.summary,
+                action = if (managed) null else { { editService(index) } }),
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
                     .apply { bottomMargin = context.dp(8) })
         }
     }
 
-    private fun card(title: String, subtitle: String, action: () -> Unit) = context.line().apply {
+    fun showConfiguration(next: Settings, source: HomeConfiguration) {
+        val configurationChanged = settings != next || (home.settings == null) != (source.settings == null)
+        settings = next
+        home = source
+        if (configurationChanged) {
+            search?.cancel()
+            searchNetwork = null
+            dialog?.dismiss()
+            render()
+        } else {
+            updateHomeCard()
+        }
+    }
+
+    private fun updateHomeCard() {
+        homeCard.removeAllViews()
+        homeCard.addView(card("Home configuration", home.status, R.drawable.ic_search, "Scan home network",
+            scanHome), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+    }
+
+    private fun card(
+        title: String, subtitle: String, icon: Int = R.drawable.ic_edit, hint: String = "Edit",
+        action: (() -> Unit)?,
+    ) = context.line().apply {
         padding(15, 11)
-        background = context.ripple(PANEL, 16)
+        background = if (action == null) context.panel(PANEL, 16) else context.ripple(PANEL, 16)
         minimumHeight = context.dp(64)
         isFocusable = true
-        contentDescription = "$title, $subtitle, Edit"
+        contentDescription = if (action == null) "$title, $subtitle" else "$title, $subtitle, $hint"
         addView(context.column().apply {
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
             addView(context.text(title, 16f, bold = true))
             addView(context.text(subtitle, 14f, MUTED))
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        addView(android.widget.ImageView(context).apply {
-            setImageResource(R.drawable.ic_edit)
-            setColorFilter(MINT)
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        }, LinearLayout.LayoutParams(context.dp(21), context.dp(21)))
-        setOnClickListener { action() }
+        if (action != null) {
+            addView(android.widget.ImageView(context).apply {
+                setImageResource(icon)
+                setColorFilter(MINT)
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }, LinearLayout.LayoutParams(context.dp(21), context.dp(21)))
+            setOnClickListener { action() }
+        }
     }
 
     private fun editDns() {

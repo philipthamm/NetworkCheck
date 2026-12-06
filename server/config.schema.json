@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "NetworkCheck shared home configuration",
+  "type": "object",
+  "required": ["version", "dnsName", "services"],
+  "additionalProperties": false,
+  "properties": {
+    "version": { "type": "integer", "const": 1 },
+    "dnsName": { "type": "string", "minLength": 1, "description": "DNS test hostname, including internationalized hostnames. No scheme or port." },
+    "services": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": ["label", "mode", "host", "port"],
+            "additionalProperties": false,
+            "properties": {
+              "label": { "$ref": "#/$defs/label" },
+              "mode": { "const": "tcp" },
+              "host": { "type": "string", "minLength": 1, "description": "Hostname, IPv4 address, or IPv6 address." },
+              "port": { "type": "integer", "minimum": 1, "maximum": 65535 }
+            }
+          },
+          {
+            "type": "object",
+            "required": ["label", "mode", "url"],
+            "additionalProperties": false,
+            "properties": {
+              "label": { "$ref": "#/$defs/label" },
+              "mode": { "const": "http" },
+              "url": {
+                "type": "string",
+                "format": "uri",
+                "pattern": "^[hH][tT][tT][pP][sS]?://[^/?#@]+(?:/[^?#]*)?$",
+                "description": "HTTP(S) health URL without credentials, query, or fragment."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": ["label", "mode", "name", "type"],
+            "additionalProperties": false,
+            "properties": {
+              "label": { "$ref": "#/$defs/label" },
+              "mode": { "const": "mdns" },
+              "name": { "$ref": "#/$defs/label" },
+              "type": { "type": "string", "pattern": "^_[A-Za-z0-9][A-Za-z0-9-]{0,14}\\._tcp\\.?$" }
+            }
+          }
+        ]
+      }
+    }
+  },
+  "$defs": {
+    "label": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]*\\S[^\\u0000-\\u001f\\u007f-\\u009f]*$" }
+  }
+}
