@@ -63,6 +63,14 @@ class MainActivity : Activity() {
             if (checkingNetwork == network) stopForWifiChange()
         }
         showMain()
+        AppUpdates.schedule(this)
+        if (intent.getBooleanExtra(AppUpdates.OPEN_UPDATE, false)) AppUpdates.show(this)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val requestedPermission = AppUpdates.prefs(this).getString("action", null) == "permission"
+        AppUpdates.request(this, force = requestedPermission && packageManager.canRequestPackageInstalls())
     }
 
     private fun showMain() {

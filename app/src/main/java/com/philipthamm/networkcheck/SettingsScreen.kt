@@ -56,6 +56,9 @@ internal class SettingsScreen(
         content.removeAllViews()
         content.padding(0, 18)
         content.addView(card("DNS-Prüfhostname", settings.dnsName, ::editDns))
+        content.addView(card("App-Updates", BuildConfig.VERSION_NAME) { AppUpdates.show(context) },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                .apply { topMargin = context.dp(8) })
 
         content.addView(context.line().apply {
             setPadding(0, context.dp(22), 0, context.dp(10))
