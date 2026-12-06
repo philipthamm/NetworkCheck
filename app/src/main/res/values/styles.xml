@@ -1,0 +1,12 @@
+<resources>
+    <string name="app_name">NetworkCheck</string>
+    <string name="check_now">Check Now</string>
+    <style name="Theme.NetworkCheck" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowBackground">#101719</item>
+        <item name="android:statusBarColor">#101719</item>
+        <item name="android:navigationBarColor">#101719</item>
+        <item name="android:colorAccent">#90E9C3</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>

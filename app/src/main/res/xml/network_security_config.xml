@@ -1,0 +1,4 @@
+<network-security-config>
+    <!-- Explicitly configured HTTP health URLs are supported. Public web checks always use HTTPS. -->
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>
