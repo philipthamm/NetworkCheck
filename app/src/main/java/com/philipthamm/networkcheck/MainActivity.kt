@@ -31,7 +31,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 class MainActivity : Activity() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val results = Check.entries.associateWith {
-        Result(Status.READY, "Noch keine Prüfung.")
+        Result(Status.READY, "No results yet.")
     }.toMutableMap()
 
     private lateinit var connectivity: ConnectivityManager
@@ -55,7 +55,7 @@ class MainActivity : Activity() {
         checks = Checks(discovery, mainExecutor)
         store = SettingsStore(this)
         settings = runCatching { store.load() }.getOrElse {
-            Toast.makeText(this, "Einstellungen konnten nicht gelesen werden.", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Could not read settings.", Toast.LENGTH_LONG).show()
             Settings()
         }
         wifi = Wifi(connectivity) { network ->
@@ -88,7 +88,7 @@ class MainActivity : Activity() {
             addView(text(getString(R.string.app_name), 29f, bold = true).apply {
                 setAccessibilityHeading(true)
             }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-            settingsButton = iconButton(R.drawable.ic_settings, "Einstellungen", ::showSettings)
+            settingsButton = iconButton(R.drawable.ic_settings, "Settings", ::showSettings)
             addView(settingsButton)
         })
 
@@ -139,12 +139,12 @@ class MainActivity : Activity() {
     private fun saveSettings(next: Settings): Boolean = try {
         store.save(next)
         settings = next
-        update(Check.HOME, Result(Status.READY, "Noch keine Prüfung."))
-        update(Check.DNS, Result(Status.READY, "Noch keine Prüfung."))
-        update(Check.DNS_V6, Result(Status.READY, "Noch keine Prüfung."))
+        update(Check.HOME, Result(Status.READY, "No results yet."))
+        update(Check.DNS, Result(Status.READY, "No results yet."))
+        update(Check.DNS_V6, Result(Status.READY, "No results yet."))
         true
     } catch (_: Exception) {
-        Toast.makeText(this, "Einstellungen konnten nicht gespeichert werden.", Toast.LENGTH_LONG).show()
+        Toast.makeText(this, "Could not save settings.", Toast.LENGTH_LONG).show()
         false
     }
 
@@ -152,26 +152,26 @@ class MainActivity : Activity() {
         if (running != null) return
         val network = wifi.current()
         if (network == null) {
-            update(Check.WIFI, Result(Status.FAIL, "Kein WLAN verbunden."))
+            update(Check.WIFI, Result(Status.FAIL, "No Wi-Fi connection."))
             Check.entries.filter { it != Check.WIFI }.forEach {
-                update(it, Result(Status.SKIPPED, "Kein WLAN verbunden."))
+                update(it, Result(Status.SKIPPED, "No Wi-Fi connection."))
             }
             return
         }
 
         checkingNetwork = network
         val defaultWifi = connectivity.activeNetwork == network
-        val wifiDetail = if (defaultWifi) "WLAN ist verbunden und das Android-Standardnetz."
-            else "Prüfung über WLAN. Android verwendet ein anderes Standardnetz."
+        val wifiDetail = if (defaultWifi) "Wi-Fi is connected and is the Android default network."
+            else "Checks use Wi-Fi. Android has a different default network."
         update(Check.WIFI, Result(Status.PASS, wifiDetail))
-        Check.entries.filter { it != Check.WIFI }.forEach { update(it, Result(Status.RUNNING, "Prüfung läuft.")) }
+        Check.entries.filter { it != Check.WIFI }.forEach { update(it, Result(Status.RUNNING, "Check in progress.")) }
         checkNow.isEnabled = false
         settingsButton.isEnabled = false
         val link = connectivity.getLinkProperties(network)
         running = scope.launch(start = CoroutineStart.LAZY) {
             withTimeoutOrNull(RUN_TIMEOUT_MS) { checks.run(network, link, settings, ::update) }
             Check.entries.filter { results.getValue(it).status == Status.RUNNING }.forEach {
-                update(it, Result(Status.FAIL, "Zeitlimit erreicht."))
+                update(it, Result(Status.FAIL, "Timed out."))
             }
             endRun()
         }
@@ -180,9 +180,9 @@ class MainActivity : Activity() {
 
     private fun stopForWifiChange() {
         running?.cancel()
-        update(Check.WIFI, Result(Status.WARNING, "WLAN-Verbindung verloren oder gewechselt."))
+        update(Check.WIFI, Result(Status.WARNING, "The Wi-Fi connection was lost or changed."))
         Check.entries.filter { it != Check.WIFI }.forEach {
-            update(it, Result(Status.SKIPPED, "WLAN-Verbindung während der Prüfung gewechselt."))
+            update(it, Result(Status.SKIPPED, "The Wi-Fi connection changed during the check."))
         }
         endRun()
     }
@@ -253,6 +253,6 @@ class MainActivity : Activity() {
         val result = results.getValue(check)
         AlertDialog.Builder(this).setTitle(check.label)
             .setMessage("${result.status.label}\n\n${result.detail}")
-            .setPositiveButton("Schließen", null).show()
+            .setPositiveButton("Close", null).show()
     }
 }

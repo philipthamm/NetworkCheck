@@ -39,7 +39,7 @@ internal class Wifi(
                 capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
             ) return active
         }
-        // WLAN can still be connected when Android prefers mobile data.
+        // Wi-Fi can still be connected when Android prefers mobile data.
         return networks.firstOrNull()
     }
 

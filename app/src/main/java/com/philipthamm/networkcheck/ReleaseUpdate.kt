@@ -74,7 +74,7 @@ internal class ReleaseSource(private val network: Network) {
                     asset.optString("digest"),
                 )?.let { return it }
             }
-            throw IOException("Release enthält keine gültige APK.")
+            throw IOException("The release has no valid APK.")
         } finally {
             connection.disconnect()
         }
@@ -126,7 +126,7 @@ internal class ReleaseSource(private val network: Network) {
     }
 
     private fun checkIo(valid: Boolean) {
-        if (!valid) throw IOException("Update-Datei oder Verbindung ungültig.")
+        if (!valid) throw IOException("Invalid update file or connection.")
     }
 }
 
@@ -141,5 +141,5 @@ internal fun verifyUpdateApk(context: Context, apk: File, release: ReleaseUpdate
         candidate.longVersionCode <= installed.longVersionCode || candidateSigners.isEmpty() ||
         candidateSigners != installedSigners ||
         candidate.applicationInfo?.let { it.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE == 0 } != true
-    ) throw IOException("APK passt nicht zur installierten signierten App.")
+    ) throw IOException("The APK does not match the installed signed app.")
 }

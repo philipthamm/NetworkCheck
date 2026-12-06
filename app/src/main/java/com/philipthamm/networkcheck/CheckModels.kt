@@ -4,13 +4,13 @@ import java.net.IDN
 import java.net.URI
 
 internal enum class Check(val label: String) {
-    WIFI("WLAN"), INTERNET("Internet"), IPV4("IPv4"), IPV6("IPv6"),
-    HOME("Heimserver"), DNS("DNS"), DNS_V6("DNSv6")
+    WIFI("Wi-Fi"), INTERNET("Internet"), IPV4("IPv4"), IPV6("IPv6"),
+    HOME("Home services"), DNS("DNS"), DNS_V6("DNSv6")
 }
 
 internal enum class Status(val label: String) {
-    READY("Bereit"), RUNNING("Läuft"), PASS("Erfolgreich"),
-    FAIL("Fehlgeschlagen"), WARNING("Hinweis"), SKIPPED("Übersprungen")
+    READY("Ready"), RUNNING("Running"), PASS("Passed"),
+    FAIL("Failed"), WARNING("Warning"), SKIPPED("Skipped")
 }
 
 internal data class Result(val status: Status, val detail: String)
@@ -21,20 +21,20 @@ internal fun internetResult(ipv4: Result, ipv6: Result) = Result(
 )
 
 internal fun homeResult(results: List<Result>): Result {
-    if (results.isEmpty()) return Result(Status.SKIPPED, "Keine Dienste konfiguriert.")
+    if (results.isEmpty()) return Result(Status.SKIPPED, "No services configured.")
     val passed = results.count { it.status == Status.PASS }
     val status = when (passed) {
         results.size -> Status.PASS
         0 -> Status.FAIL
         else -> Status.WARNING
     }
-    return Result(status, "$passed von ${results.size} Diensten erreichbar.\n\n" +
+    return Result(status, "$passed of ${results.size} services reachable.\n\n" +
         results.joinToString("\n\n") { it.detail })
 }
 
 internal fun dnsV6Result(aaaa: Result, transport: Result) = Result(
     if (aaaa.status == Status.PASS && transport.status == Status.FAIL) Status.WARNING else aaaa.status,
-    "AAAA · ${aaaa.detail}\n\nIPv6-DNS-Transport · ${transport.detail}"
+    "AAAA · ${aaaa.detail}\n\nIPv6 DNS transport · ${transport.detail}"
 )
 
 internal const val DEFAULT_DNS_NAME = "example.com"

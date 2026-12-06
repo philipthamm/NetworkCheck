@@ -7,7 +7,7 @@ import org.junit.Test
 class CheckModelsTest {
     @Test
     fun acceptsDnsNamesAndValidTcpEndpoints() {
-        assertEquals("xn--bcher-kva.example", dnsName(" bücher.example "))
+        assertEquals("xn--caf-dma.example", dnsName(" caf\u00e9.example "))
         assertEquals("host.example.", dnsName("host.example."))
         assertNull(dnsName("https://host.example"))
         assertEquals(Endpoint.Tcp("2001:db8::1", 443), tcpEndpoint("[2001:db8::1]", "443"))
@@ -41,9 +41,9 @@ class CheckModelsTest {
 
     @Test
     fun combinesIndependentCheckStatuses() {
-        val pass = Result(Status.PASS, "erfolgreich")
-        val fail = Result(Status.FAIL, "Zeitlimit")
-        val skip = Result(Status.SKIPPED, "übersprungen")
+        val pass = Result(Status.PASS, "Passed")
+        val fail = Result(Status.FAIL, "Timed out")
+        val skip = Result(Status.SKIPPED, "Skipped")
         assertEquals(Status.PASS, internetResult(fail, pass).status)
         assertEquals(Status.FAIL, internetResult(fail, fail).status)
         assertEquals(Status.SKIPPED, homeResult(emptyList()).status)
