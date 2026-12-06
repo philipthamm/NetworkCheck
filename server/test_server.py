@@ -1,8 +1,11 @@
 import http.client
 import importlib.util
 import json
+import sqlite3
 import tempfile
 import unittest
+import uuid
+from contextlib import closing, contextmanager
 from pathlib import Path
 from threading import Thread
 
@@ -19,8 +22,7 @@ class HomeConfigurationTest(unittest.TestCase):
             config = Path(directory) / "config.json"
             original = (ROOT / "config.example.json").read_bytes()
             config.write_bytes(original)
-            with server.ThreadingHTTPServer(("127.0.0.1", 0), server.ConfigHandler) as httpd:
-                httpd.config = config
+            with server.HomeServer(("127.0.0.1", 0), config, Path(directory) / "state") as httpd:
                 worker = Thread(target=httpd.serve_forever)
                 worker.start()
                 try:
@@ -43,14 +45,51 @@ class HomeConfigurationTest(unittest.TestCase):
                     httpd.shutdown()
                     worker.join()
 
-    def request(self, port, method, path):
+    def test_results_are_idempotent_and_bound_to_the_server_identity(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / "config.json"
+            config.write_bytes((ROOT / "config.example.json").read_bytes())
+            checks = dict.fromkeys(server.CHECKS, "pass")
+            report = {"id": str(uuid.uuid4()), "ssid": "Example Wi-Fi", "checkedAt": 1234, "checks": checks}
+            with self.serve(config) as httpd:
+                port = httpd.server_address[1]
+                identity = httpd.server_id
+                batch = {"version": 1, "serverId": identity, "reports": [report]}
+                self.assertEqual(self.request(port, "POST", "/results", batch)[0], 204)
+                self.assertEqual(self.request(port, "POST", "/results", batch)[0], 204)
+                self.assertEqual(self.request(port, "POST", "/results", batch | {"serverId": "other"})[0], 400)
+                checks["dns"] = "running"
+                self.assertEqual(self.request(port, "POST", "/results", batch)[0], 400)
+                self.assertEqual(self.request(port, "GET", "/results")[0], 404)
+                with closing(sqlite3.connect(httpd.database)) as db:
+                    self.assertEqual(db.execute("SELECT id, ssid, checked_at FROM results").fetchall(),
+                                     [(report["id"], "Example Wi-Fi", 1234)])
+            with self.serve(config) as restarted:
+                self.assertEqual(restarted.server_id, identity)
+
+    @contextmanager
+    def serve(self, config):
+        with server.HomeServer(("127.0.0.1", 0), config, config.parent / "state") as httpd:
+            worker = Thread(target=httpd.serve_forever)
+            worker.start()
+            try:
+                yield httpd
+            finally:
+                httpd.shutdown()
+                worker.join()
+
+    def request(self, port, method, path, body=None):
         connection = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
         try:
-            connection.request(method, path)
+            if body is None:
+                connection.request(method, path)
+            else:
+                connection.request(method, path, json.dumps(body), {"Content-Type": "application/json"})
             response = connection.getresponse()
             if response.status == 200:
                 self.assertEqual(response.getheader("Content-Type"), "application/json")
                 self.assertEqual(response.getheader("Cache-Control"), "no-store")
+                self.assertIsNotNone(response.getheader("X-NetworkCheck-Server-Id"))
             return response.status, response.read()
         finally:
             connection.close()

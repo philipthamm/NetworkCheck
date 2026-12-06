@@ -22,11 +22,21 @@ NetworkCheck checks Wi-Fi, internet access, IPv4, IPv6, home services, DNS, and 
 | --- | --- |
 | <img src="docs/screenshots/home-status.png" width="220" alt="Home configuration status dialog with a Scan button"> | <img src="docs/screenshots/update-available.png" width="220" alt="A green update indicator on the GitHub icon"> |
 
+| Wi-Fi identification | Offline result queue |
+| --- | --- |
+| <img src="docs/screenshots/wifi-identification.png" width="220" alt="Home configuration dialog explaining the precise location permission"> | <img src="docs/screenshots/results-queued.png" width="220" alt="Saved server settings with a result waiting to sync"> |
+
 ## Share settings on your home network
 
 Install the [home configuration server](server/README.md) to give everyone on your Wi-Fi the same DNS test hostname and home service checks. The app scans when opened and refreshes while in use. Tap the home service icon in the header to view its status or scan immediately.
 
-A green dot on the home service icon means a server configuration is active. A red dot means the app is using local settings. Edit the JSON file on the server to change the shared values.
+A green dot on the home service icon means the server is reachable. When it is offline, the app uses the settings last received on a known Wi-Fi access point and shows a red dot. On other networks it uses local settings. Edit the JSON file on the server to change the shared values.
+
+## Sync check results
+
+Allow precise location from the home configuration dialog so Android can provide the Wi-Fi name and access point. The app uses that information to remember where it found the server. On a familiar network it saves each eligible result, even if the server is offline. It sends pending results only when it rediscovers the same server on that Wi-Fi while open. The home configuration dialog shows how many are waiting.
+
+**Check Now** always runs the checks. The app records unchanged sets of statuses at most once every five minutes for each Wi-Fi and server pairing. A change to any check status is recorded immediately. A result includes the Wi-Fi name, check time, and seven check statuses. The access point identifier stays on the device.
 
 ## Set up home services
 
@@ -44,7 +54,7 @@ The IPv4 and IPv6 checks connect to Cloudflare's public IP addresses over HTTPS.
 
 DNS and DNSv6 use Android's system resolver to query A and AAAA records for a configurable hostname. DNSv6 details also show whether an IPv6 DNS server configured by the Wi-Fi network responds to a direct query for `example.com`. The app skips the direct query when Android Private DNS is active or set to strict mode, or when the network provides no IPv6 DNS server address.
 
-The app keeps configuration in private storage excluded from Android backups. It collects no telemetry and stores no check history. Public probes and DNS queries go to the destinations and resolvers described above.
+The app keeps configuration and up to 512 pending results in private storage excluded from Android backups. It collects no telemetry. Public probes and DNS queries go to the destinations and resolvers described above.
 
 ## Build and install
 
