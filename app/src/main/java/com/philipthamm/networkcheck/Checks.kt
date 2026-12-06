@@ -1,8 +1,10 @@
 package com.philipthamm.networkcheck
 
 import android.net.DnsResolver
+import android.net.InetAddresses
 import android.net.LinkProperties
 import android.net.Network
+import android.net.RouteInfo
 import android.os.CancellationSignal
 import android.os.SystemClock
 import org.xbill.DNS.Flags
@@ -18,6 +20,7 @@ import java.net.Inet6Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.NetworkInterface
+import java.net.NoRouteToHostException
 import java.net.Proxy
 import java.net.Socket
 import java.net.SocketTimeoutException
@@ -44,6 +47,7 @@ internal const val RUN_TIMEOUT_MS = 15_000L
 private const val CONNECT_TIMEOUT_MS = 3_000
 private const val DNS_TIMEOUT_MS = 4_500L
 private const val SERVICE_TIMEOUT_MS = 10_500L
+private val ipv6Probes = listOf("2606:4700:4700::1111", "2001:4860:4860::8888")
 
 internal class Checks(private val discovery: Discovery, private val main: Executor) : AutoCloseable {
     private val worker = ThreadPoolExecutor(6, 6, 0, TimeUnit.SECONDS, LinkedBlockingQueue())
@@ -58,7 +62,7 @@ internal class Checks(private val discovery: Discovery, private val main: Execut
         launch {
             val ipv4 = async { publicHttps(network, "1.1.1.1").also { update(Check.IPV4, it) } }
             val ipv6 = async {
-                publicHttps(network, "[2606:4700:4700::1111]").also { update(Check.IPV6, it) }
+                publicIpv6(network, link).also { update(Check.IPV6, it) }
             }
             update(Check.INTERNET, internetResult(ipv4.await(), ipv6.await()))
         }
@@ -87,6 +91,30 @@ internal class Checks(private val discovery: Discovery, private val main: Execut
         val code = blocking { httpStatus(network, url, "HEAD") }
         Result(Status.PASS, "$host · HTTPS $code · ${elapsed(start)}")
     }.withFailureTarget(host)
+
+    private suspend fun publicIpv6(network: Network, link: LinkProperties?): Result {
+        val failures = mutableListOf<String>()
+        for (host in ipv6Probes) {
+            val result = publicHttps(network, "[$host]")
+            if (result.status == Status.PASS) {
+                return result.copy(detail = (failures + result.detail).joinToString("\n"))
+            }
+            failures.add(result.detail)
+        }
+        val detail = failures.joinToString("\n")
+        if (link != null) {
+            if (link.linkAddresses.none { it.address is Inet6Address && !it.address.isLinkLocalAddress }) {
+                return Result(Status.SKIPPED, "Wi-Fi has no IPv6 address usable beyond the local link.\n\n$detail")
+            }
+            val hasRoute = ipv6Probes.any { host ->
+                val destination = InetAddresses.parseNumericAddress(host)
+                link.routes.filter { it.matches(destination) }
+                    .maxByOrNull { it.destination.prefixLength }?.type == RouteInfo.RTN_UNICAST
+            }
+            if (!hasRoute) return Result(Status.SKIPPED, "Wi-Fi has no route to the IPv6 test destinations.\n\n$detail")
+        }
+        return Result(Status.FAIL, detail)
+    }
 
     private suspend fun homeService(network: Network, link: LinkProperties?, service: HomeService) =
         attempt {
@@ -296,6 +324,7 @@ internal class Checks(private val discovery: Discovery, private val main: Execut
         val description = when (error) {
             is UnknownHostException -> "Could not resolve the hostname."
             is SocketTimeoutException -> "Timed out."
+            is NoRouteToHostException -> "No route to the server."
             is SSLException -> "TLS connection failed."
             is SecurityException -> "Android blocked network access."
             else -> "Connection failed."

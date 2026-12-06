@@ -1,6 +1,6 @@
 # NetworkCheck home configuration server
 
-The server publishes one JSON configuration for all NetworkCheck apps on the same local network. The app discovers `_networkcheck._tcp` over mDNS and requests `GET /config.json` over IPv4. Install one server per network. If several distinct providers resolve on the same Wi-Fi subnet, the app keeps its saved settings and waits for a unique server before syncing.
+The server publishes one JSON configuration for all NetworkCheck apps on the same local network. The app discovers `_networkcheck._tcp` over mDNS and requests `GET /config.json` over IPv4. Install one server per network. During discovery, if several distinct providers resolve on the same Wi-Fi subnet, the app keeps its saved settings and waits for a unique server before syncing.
 
 ## Install on Debian or Ubuntu
 
@@ -15,7 +15,7 @@ curl --fail http://127.0.0.1:8769/config.json
 
 The installer registers a systemd service and an Avahi advertisement. The initial configuration uses `example.com` and an empty service list. Re-running the installer updates the server files and preserves the existing configuration. The server listens on TCP 8769. The phone needs IPv4 access to the server and mDNS on the same link. Keep both services on trusted LAN interfaces. Anyone on that network can read the configuration in plaintext and can advertise a competing service. Keep credentials, tokens, private keys, and sensitive values out of the JSON. Do not forward the service to the internet.
 
-On the phone, open NetworkCheck or tap the home service icon in the header and choose **Scan**. A green dot on the icon means the app loaded a valid configuration. A red dot indicates the server is unavailable. With Wi-Fi identification enabled, the app can then use the configuration it last received on that access point. On other networks it uses local settings.
+On the phone, open NetworkCheck or open **Home Service** from the header and tap the search icon to scan. A green dot on the home service icon means the app loaded a valid configuration. A gray dot indicates discovery or a disconnected Wi-Fi network. A red dot indicates the server is unavailable. With Wi-Fi identification enabled, the app verifies the remembered address before scanning and can use the configuration it last received on that access point. On other networks it uses local settings.
 
 ## Write the configuration
 
@@ -62,4 +62,4 @@ sudo python3 -c 'import sqlite3; db = sqlite3.connect("file:/var/lib/networkchec
 
 `GET /config.json` includes the server UUID in the `X-NetworkCheck-Server-Id` header. The app posts an `application/json` document to `/results` with integer `version` set to `1`, the matching `serverId`, and an array of 1–32 `reports`. Each report has a UUID `id`, a nonempty `ssid` of up to 64 UTF-8 bytes, `checkedAt` in Unix milliseconds, and `checks`. The check keys are `wifi`, `internet`, `ipv4`, `ipv6`, `home`, `dns`, and `dns_v6`. The values are `pass`, `fail`, `warning`, or `skipped`. The server acknowledges stored batches with HTTP 204 and ignores repeated report IDs. The UUID identifies the installation. Keep access restricted to the trusted LAN.
 
-`GET /results` returns JSON with `version` set to `1` and a `reports` array of up to 20 checks from all clients, newest check time first. Each entry contains only `checkedAt` and `checks`. The response carries the same `X-NetworkCheck-Server-Id` header as the configuration. The home configuration dialog reads this history over the trusted LAN, where it is available without authentication.
+`GET /results` returns JSON with `version` set to `1` and a `reports` array of up to 20 checks from all clients, newest check time first. Each entry contains only `checkedAt` and `checks`. The response carries the same `X-NetworkCheck-Server-Id` header as the configuration. The **Home Service** page reads this history over the trusted LAN, where it is available without authentication.

@@ -4,6 +4,7 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import java.io.File
+import java.net.URI
 import java.util.UUID
 import org.json.JSONArray
 import org.json.JSONObject
@@ -20,30 +21,34 @@ internal fun shouldRecord(now: Long, lastTime: Long, statuses: String, lastStatu
     statuses != lastStatuses || now < lastTime || now - lastTime >= CHECK_INTERVAL_MS
 
 internal class HomeHistory(context: Context) : SQLiteOpenHelper(
-    context, File(context.noBackupFilesDir, "home-history.db").absolutePath, null, 1,
+    context, File(context.noBackupFilesDir, "home-history.db").absolutePath, null, 2,
 ) {
     override fun onCreate(db: SQLiteDatabase) {
-        db.execSQL("CREATE TABLE networks (ssid TEXT NOT NULL, ap TEXT NOT NULL, server TEXT NOT NULL, PRIMARY KEY (ssid, ap))")
+        db.execSQL("CREATE TABLE networks (ssid TEXT NOT NULL, ap TEXT NOT NULL, server TEXT NOT NULL, endpoint TEXT, PRIMARY KEY (ssid, ap))")
         db.execSQL("CREATE TABLE configs (ssid TEXT NOT NULL, server TEXT NOT NULL, document TEXT NOT NULL, PRIMARY KEY (ssid, server))")
         db.execSQL("CREATE TABLE last_report (ssid TEXT NOT NULL, server TEXT NOT NULL, checked_at INTEGER NOT NULL, statuses TEXT NOT NULL, PRIMARY KEY (ssid, server))")
         db.execSQL("CREATE TABLE pending (id TEXT UNIQUE NOT NULL, ssid TEXT NOT NULL, server TEXT NOT NULL, document TEXT NOT NULL)")
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) db.execSQL("ALTER TABLE networks ADD COLUMN endpoint TEXT")
+    }
 
     fun remember(wifi: WifiIdentity, server: HomeServer) = transaction { db ->
-        db.execSQL("INSERT OR REPLACE INTO networks VALUES (?, ?, ?)", arrayOf(wifi.ssid, wifi.accessPoint, server.id))
+        db.execSQL("INSERT OR REPLACE INTO networks (ssid, ap, server, endpoint) VALUES (?, ?, ?, ?)",
+            arrayOf(wifi.ssid, wifi.accessPoint, server.id, server.results.toString()))
         db.execSQL("INSERT OR REPLACE INTO configs VALUES (?, ?, ?)", arrayOf(wifi.ssid, server.id, server.document))
     }
 
     fun cached(wifi: WifiIdentity): HomeConfiguration? = readableDatabase.rawQuery(
-        "SELECT networks.server, configs.document FROM networks JOIN configs USING (ssid, server) WHERE ssid=? AND ap=?",
+        "SELECT networks.server, configs.document, networks.endpoint FROM networks JOIN configs USING (ssid, server) WHERE ssid=? AND ap=?",
         arrayOf(wifi.ssid, wifi.accessPoint),
     ).use { cursor ->
         if (!cursor.moveToFirst()) null else HomeConfiguration(
             settings = parseHomeConfiguration(cursor.getString(1)),
             status = "Using saved server settings",
             serverId = cursor.getString(0),
+            rememberedEndpoint = cursor.getString(2)?.let { URI.create(it) },
         )
     }
 
