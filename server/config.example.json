@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "dnsName": "example.com",
+  "services": [
+    { "label": "Example TCP service", "mode": "tcp", "host": "files.example.test", "port": 445 },
+    { "label": "Example status page", "mode": "http", "url": "https://status.example.test/health" },
+    { "label": "Example advertised device", "mode": "mdns", "name": "Example device", "type": "_http._tcp" }
+  ]
+}

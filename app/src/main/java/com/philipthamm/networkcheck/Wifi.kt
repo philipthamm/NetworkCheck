@@ -9,12 +9,14 @@ import android.os.Looper
 
 internal class Wifi(
     private val connectivity: ConnectivityManager,
+    private val available: () -> Unit,
     private val lost: (Network) -> Unit,
 ) : AutoCloseable {
     private val networks = linkedSetOf<Network>()
     private val callback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
             networks.add(network)
+            available()
         }
 
         override fun onLost(network: Network) {

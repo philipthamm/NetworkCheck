@@ -9,3 +9,6 @@ local.properties
 *.jks
 *.keystore
 .env*
+__pycache__/
+/config.json
+/server/config.json

@@ -1,0 +1,9 @@
+<?xml version="1.0" standalone="no"?>
+<!DOCTYPE service-group SYSTEM "avahi-service.dtd">
+<service-group>
+  <name replace-wildcards="yes">NetworkCheck on %h</name>
+  <service protocol="ipv4">
+    <type>_networkcheck._tcp</type>
+    <port>8769</port>
+  </service>
+</service-group>

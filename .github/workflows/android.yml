@@ -34,3 +34,5 @@ jobs:
           log-accepted-android-sdk-licenses: false
       - name: Build, test and lint
         run: ./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+      - name: Test the home configuration server
+        run: python3 -B -m unittest discover -s server

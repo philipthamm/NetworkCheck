@@ -25,6 +25,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -37,11 +38,18 @@ class MainActivity : Activity() {
     private lateinit var connectivity: ConnectivityManager
     private lateinit var wifi: Wifi
     private lateinit var discovery: Discovery
+    private lateinit var homeSource: HomeConfigurationSource
     private lateinit var checks: Checks
     private lateinit var store: SettingsStore
     private lateinit var checkNow: Button
     private lateinit var settingsButton: View
-    private var settings = Settings()
+    private lateinit var homeDot: View
+    private var localSettings = Settings()
+    private var home = HomeConfiguration(status = "No server found")
+    private val effectiveSettings get() = home.settings ?: localSettings
+    private var homeNetwork: Network? = null
+    private var homeRefresh: Job? = null
+    private var foreground = false
     private var settingsScreen: SettingsScreen? = null
     private val back = android.window.OnBackInvokedCallback { showMain() }
     private var checkingNetwork: Network? = null
@@ -52,19 +60,33 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         connectivity = getSystemService(ConnectivityManager::class.java)
         discovery = Discovery(getSystemService(NsdManager::class.java), mainExecutor)
+        homeSource = HomeConfigurationSource(discovery)
         checks = Checks(discovery, mainExecutor)
         store = SettingsStore(this)
-        settings = runCatching { store.load() }.getOrElse {
+        localSettings = runCatching { store.load() }.getOrElse {
             Toast.makeText(this, "Could not read settings.", Toast.LENGTH_LONG).show()
             Settings()
         }
-        wifi = Wifi(connectivity) { network ->
+        wifi = Wifi(connectivity, ::wifiChanged) { network ->
             settingsScreen?.networkLost(network)
             if (checkingNetwork == network) stopForWifiChange()
+            wifiChanged()
         }
         showMain()
         AppUpdates.schedule(this)
         if (intent.getBooleanExtra(AppUpdates.OPEN_UPDATE, false)) AppUpdates.show(this)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        foreground = true
+        refreshHome()
+    }
+
+    override fun onStop() {
+        foreground = false
+        homeRefresh?.cancel()
+        super.onStop()
     }
 
     override fun onResume() {
@@ -89,7 +111,18 @@ class MainActivity : Activity() {
                 setAccessibilityHeading(true)
             }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
             settingsButton = iconButton(R.drawable.ic_settings, "Settings", ::showSettings)
-            addView(settingsButton)
+            addView(FrameLayout(this@MainActivity).apply {
+                addView(settingsButton, FrameLayout.LayoutParams(dp(48), dp(48)))
+                homeDot = View(this@MainActivity).apply {
+                    background = panel(0xff35a85c.toInt(), 5)
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                }
+                addView(homeDot, FrameLayout.LayoutParams(dp(10), dp(10), Gravity.TOP or Gravity.END).apply {
+                    topMargin = dp(2)
+                    marginEnd = dp(2)
+                })
+            })
+            showHomeDot()
         })
 
         val list = column().apply { setPadding(0, dp(18), 0, dp(12)) }
@@ -125,27 +158,85 @@ class MainActivity : Activity() {
         root.addView(checkNow, LinearLayout.LayoutParams(dp(196), dp(52)).apply {
             gravity = Gravity.CENTER_HORIZONTAL
         })
+        settingsButton.isEnabled = running == null
         setContentView(root)
+    }
+
+    private fun showHomeDot() {
+        val managed = home.settings != null
+        homeDot.visibility = if (managed) View.VISIBLE else View.GONE
+        settingsButton.contentDescription =
+            if (managed) "Settings, home configuration server connected" else "Settings"
+    }
+
+    private fun wifiChanged() {
+        if (homeNetwork != wifi.current()) refreshHome()
+    }
+
+    private fun refreshHome() {
+        homeRefresh?.cancel()
+        val network = wifi.current()
+        val networkChanged = homeNetwork != network
+        homeNetwork = network
+        if (network == null) {
+            showHomeConfiguration(HomeConfiguration(status = "No Wi-Fi connection"))
+            return
+        }
+        val cached = if (networkChanged) null else home.settings
+        if (!foreground) {
+            if (networkChanged) showHomeConfiguration(HomeConfiguration(status = "No server found"))
+            return
+        }
+        showHomeConfiguration(HomeConfiguration(cached, "Searching…"))
+        homeRefresh = scope.launch {
+            while (true) {
+                val found = homeSource.find(network) { connectivity.getLinkProperties(network) }
+                if (wifi.current() != network) {
+                    refreshHome()
+                    return@launch
+                }
+                showHomeConfiguration(found)
+                delay(30_000)
+            }
+        }
+    }
+
+    private fun showHomeConfiguration(next: HomeConfiguration) {
+        if (home == next) return
+        val previous = effectiveSettings
+        home = next
+        showHomeDot()
+        settingsScreen?.showConfiguration(effectiveSettings, next)
+        if (running == null && previous != effectiveSettings) clearConfigurationResults()
     }
 
     private fun showSettings() {
         if (running != null) return
-        val screen = SettingsScreen(this, scope, wifi, discovery, settings, ::saveSettings, ::showMain)
+        val screen = SettingsScreen(
+            this, scope, wifi, discovery, effectiveSettings, home, ::refreshHome, ::saveSettings, ::showMain,
+        )
         settingsScreen = screen
         onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, back)
         setContentView(screen.view)
     }
 
-    private fun saveSettings(next: Settings): Boolean = try {
-        store.save(next)
-        settings = next
-        update(Check.HOME, Result(Status.READY, "No results yet."))
-        update(Check.DNS, Result(Status.READY, "No results yet."))
-        update(Check.DNS_V6, Result(Status.READY, "No results yet."))
-        true
-    } catch (_: Exception) {
-        Toast.makeText(this, "Could not save settings.", Toast.LENGTH_LONG).show()
-        false
+    private fun saveSettings(next: Settings): Boolean {
+        if (home.settings != null) return false
+        return try {
+            store.save(next)
+            localSettings = next
+            clearConfigurationResults()
+            true
+        } catch (_: Exception) {
+            Toast.makeText(this, "Could not save settings.", Toast.LENGTH_LONG).show()
+            false
+        }
+    }
+
+    private fun clearConfigurationResults() {
+        for (check in listOf(Check.HOME, Check.DNS, Check.DNS_V6)) {
+            update(check, Result(Status.READY, "No results yet."))
+        }
     }
 
     private fun startChecks() {
@@ -168,11 +259,13 @@ class MainActivity : Activity() {
         checkNow.isEnabled = false
         settingsButton.isEnabled = false
         val link = connectivity.getLinkProperties(network)
+        val snapshot = effectiveSettings
         running = scope.launch(start = CoroutineStart.LAZY) {
-            withTimeoutOrNull(RUN_TIMEOUT_MS) { checks.run(network, link, settings, ::update) }
+            withTimeoutOrNull(RUN_TIMEOUT_MS) { checks.run(network, link, snapshot, ::update) }
             Check.entries.filter { results.getValue(it).status == Status.RUNNING }.forEach {
                 update(it, Result(Status.FAIL, "Timed out."))
             }
+            if (snapshot != effectiveSettings) clearConfigurationResults()
             endRun()
         }
         running?.start()
