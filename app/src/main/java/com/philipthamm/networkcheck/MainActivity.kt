@@ -13,6 +13,9 @@ import android.net.Network
 import android.net.Uri
 import android.net.nsd.NsdManager
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS
 import android.util.TypedValue
 import android.view.Gravity
@@ -57,7 +60,8 @@ class MainActivity : Activity() {
     private lateinit var homeDot: View
     private lateinit var githubButton: View
     private lateinit var updateDot: View
-    private var homeDialog: AlertDialog? = null
+    private var homeDialog: HomeDialog? = null
+    private var reportLoad: Job? = null
     private val updateListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> showUpdateDot() }
     private var localSettings = Settings()
     private var home = HomeConfiguration(status = "No server found")
@@ -72,6 +76,9 @@ class MainActivity : Activity() {
     private val back = android.window.OnBackInvokedCallback { showMain() }
     private var checkingNetwork: Network? = null
     private var running: Job? = null
+    private val handler = Handler(Looper.getMainLooper())
+    private val autoCheck = Runnable { startChecks() }
+    private var lastCheckAt: Long? = null
     private val rows = mutableMapOf<Check, CheckRow>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -101,14 +108,17 @@ class MainActivity : Activity() {
         super.onStart()
         foreground = true
         refreshHome()
+        scheduleCheck()
         AppUpdates.prefs(this).registerOnSharedPreferenceChangeListener(updateListener)
         showUpdateDot()
     }
 
     override fun onStop() {
         foreground = false
+        handler.removeCallbacks(autoCheck)
         homeRefresh?.cancel()
         homeSync?.cancel()
+        reportLoad?.cancel()
         AppUpdates.prefs(this).unregisterOnSharedPreferenceChangeListener(updateListener)
         super.onStop()
     }
@@ -212,35 +222,35 @@ class MainActivity : Activity() {
     }
 
     private fun showHomeDialog() {
-        val dialog = AlertDialog.Builder(this).setTitle("Home configuration")
-            .setMessage("")
-            .setNeutralButton("Scan", null)
-            .setNegativeButton("Allow", null)
-            .setPositiveButton("Close", null)
-            .show()
-        homeDialog = dialog
-        dialog.setOnDismissListener { homeDialog = null }
-        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener { refreshHome() }
-        dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener { requestWifiIdentification() }
-        updateHomeDialog(dialog)
+        homeDialog = HomeDialog(this, ::refreshHome, ::requestWifiIdentification) {
+            reportLoad?.cancel()
+            homeDialog = null
+        }
+        homeDialog?.let(::updateHomeDialog)
+        refreshReports()
     }
 
-    private fun updateHomeDialog(dialog: AlertDialog) {
-        val identify = !wifi.canIdentify
-        dialog.getButton(AlertDialog.BUTTON_NEGATIVE).visibility = if (identify) View.VISIBLE else View.GONE
-        val binding = homeBinding()
-        dialog.setMessage(buildString {
-            append(home.status)
-            if (identify) append("\n\nAllow precise location to remember this Wi-Fi and sync results.")
-            if (binding != null) {
-                val count = runCatching { history.count(binding) }.getOrNull()
-                append(when (count) {
-                    null -> "\n\nCould not read the result queue."
-                    0 -> "\n\nNo results waiting to sync."
-                    else -> "\n\nResults waiting to sync: $count"
-                })
+    private fun updateHomeDialog(dialog: HomeDialog) {
+        val queue = homeBinding()?.let { binding ->
+            when (val count = runCatching { history.count(binding) }.getOrNull()) {
+                null -> "Could not read the result queue."
+                0 -> "No results waiting to sync."
+                else -> "Results waiting to sync: $count"
             }
-        })
+        }
+        dialog.update(home, !wifi.canIdentify, queue)
+    }
+
+    private fun refreshReports() {
+        reportLoad?.cancel()
+        val dialog = homeDialog ?: return
+        val network = homeNetwork ?: return
+        val server = home.server ?: return
+        if (!foreground || network != wifi.current()) return
+        reportLoad = scope.launch {
+            val reports = homeSource.recent(network, server)
+            if (network == wifi.current() && server == home.server) dialog.showReports(reports)
+        }
     }
 
     private fun requestWifiIdentification() {
@@ -286,11 +296,13 @@ class MainActivity : Activity() {
     private fun wifiChanged() {
         val network = wifi.current()
         if (homeNetwork != network || homeWifi != wifi.identity(network)) refreshHome()
+        scheduleCheck()
     }
 
     private fun refreshHome() {
         homeRefresh?.cancel()
         homeSync?.cancel()
+        reportLoad?.cancel()
         val network = wifi.current()
         val identity = wifi.identity(network)
         val networkChanged = homeNetwork != network || homeWifi != identity
@@ -306,7 +318,7 @@ class MainActivity : Activity() {
             return
         }
         val initial = if (!networkChanged && home.online) home else cached
-        showHomeConfiguration(initial?.copy(status = "Searching…") ?: HomeConfiguration(status = "Searching…"))
+        showHomeConfiguration(initial?.copy(status = HOME_SEARCHING) ?: HomeConfiguration(status = HOME_SEARCHING))
         homeRefresh = scope.launch {
             while (true) {
                 val found = homeSource.find(network) { connectivity.getLinkProperties(network) }
@@ -322,6 +334,7 @@ class MainActivity : Activity() {
                 showHomeConfiguration(configuration ?: found)
                 if (!found.online) homeSync?.cancel()
                 syncHome()
+                refreshReports()
                 if (server != null && !wifi.canIdentify && settingsScreen == null && homeDialog == null && running == null &&
                     !getPreferences(MODE_PRIVATE).getBoolean("wifi_identification_prompted", false)
                 ) {
@@ -349,12 +362,15 @@ class MainActivity : Activity() {
         val server = home.server ?: return
         val binding = homeBinding() ?: return
         homeSync = scope.launch {
+            var synced = false
             while (wifi.current() == network && homeBinding() == binding && home.server?.results == server.results) {
                 val reports = runCatching { history.pending(binding) }.getOrNull() ?: break
                 if (reports.isEmpty() || !homeSource.send(network, server, reportBatch(binding, reports))) break
                 if (runCatching { history.acknowledge(reports) }.isFailure) break
+                synced = true
                 homeDialog?.let(::updateHomeDialog)
             }
+            if (synced) refreshReports()
         }
     }
 
@@ -365,6 +381,7 @@ class MainActivity : Activity() {
         showHomeDot()
         settingsScreen?.showConfiguration(effectiveSettings, next)
         if (running == null && previous != effectiveSettings) clearConfigurationResults()
+        scheduleCheck()
     }
 
     private fun showSettings() {
@@ -396,14 +413,26 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun scheduleCheck() {
+        handler.removeCallbacks(autoCheck)
+        if (!foreground || running != null || home.status == HOME_SEARCHING) return
+        val wifiRestored = results.getValue(Check.WIFI).status == Status.FAIL && wifi.current() != null
+        val previous = lastCheckAt.takeUnless { wifiRestored }
+        val delay = previous?.let { (it + CHECK_INTERVAL_MS - SystemClock.elapsedRealtime()).coerceAtLeast(0) } ?: 0
+        handler.postDelayed(autoCheck, delay)
+    }
+
     private fun startChecks() {
         if (running != null) return
+        handler.removeCallbacks(autoCheck)
         val network = wifi.current()
         if (network == null) {
             update(Check.WIFI, Result(Status.FAIL, "No Wi-Fi connection."))
             Check.entries.filter { it != Check.WIFI }.forEach {
                 update(it, Result(Status.SKIPPED, "No Wi-Fi connection."))
             }
+            lastCheckAt = SystemClock.elapsedRealtime()
+            scheduleCheck()
             return
         }
 
@@ -431,6 +460,7 @@ class MainActivity : Activity() {
                 syncHome()
             }
             if (snapshot != effectiveSettings) clearConfigurationResults()
+            lastCheckAt = SystemClock.elapsedRealtime()
             endRun()
         }
         running?.start()
@@ -450,6 +480,7 @@ class MainActivity : Activity() {
         checkingNetwork = null
         checkNow.isEnabled = true
         settingsButton.isEnabled = true
+        scheduleCheck()
     }
 
     private fun update(check: Check, result: Result) {
@@ -520,3 +551,4 @@ class MainActivity : Activity() {
 private const val BADGE_GREEN = 0xff35a85c.toInt()
 private const val BADGE_RED = 0xffcf524c.toInt()
 private const val WIFI_PERMISSION = 61
+private const val HOME_SEARCHING = "Searching…"

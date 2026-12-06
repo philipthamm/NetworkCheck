@@ -10,6 +10,7 @@ from pathlib import Path
 
 MAX_CONFIG_BYTES = 64 * 1024
 MAX_REPORTS = 32
+RECENT_REPORTS = 20
 CHECKS = {"wifi", "internet", "ipv4", "ipv6", "home", "dns", "dns_v6"}
 STATUSES = ("pass", "fail", "warning", "skipped")
 
@@ -66,10 +67,27 @@ class ConfigHandler(BaseHTTPRequestHandler):
         super().setup()
 
     def do_GET(self):
-        self.serve_config(send_body=True)
+        self.serve_read(send_body=True)
 
     def do_HEAD(self):
-        self.serve_config(send_body=False)
+        self.serve_read(send_body=False)
+
+    def serve_read(self, send_body):
+        if self.path == "/results":
+            self.serve_results(send_body)
+        else:
+            self.serve_config(send_body)
+
+    def serve_results(self, send_body):
+        try:
+            with closing(sqlite3.connect(self.server.database)) as db:
+                rows = db.execute("SELECT checked_at, checks FROM results "
+                                  "ORDER BY checked_at DESC, rowid DESC LIMIT ?", (RECENT_REPORTS,)).fetchall()
+        except sqlite3.Error:
+            self.send_error(503, "Result storage unavailable")
+            return
+        reports = [{"checkedAt": checked_at, "checks": json.loads(checks)} for checked_at, checks in rows]
+        self.serve_json(json.dumps({"version": 1, "reports": reports}).encode("utf-8"), send_body)
 
     def do_POST(self):
         if self.path != "/results":
@@ -103,6 +121,9 @@ class ConfigHandler(BaseHTTPRequestHandler):
         except (OSError, ValueError):
             self.send_error(503, "Configuration unavailable")
             return
+        self.serve_json(body, send_body)
+
+    def serve_json(self, body, send_body):
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))

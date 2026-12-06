@@ -2,7 +2,7 @@
 
 <img src="assets/branding/networkcheck.png" width="128" height="128" alt="PT logo with a Wi-Fi symbol">
 
-NetworkCheck checks Wi-Fi, internet access, IPv4, IPv6, home services, DNS, and DNSv6 with one tap on **Check Now**. The app targets the Pixel 5 running Android 14. Tap a row to see its results.
+NetworkCheck checks Wi-Fi, internet access, IPv4, IPv6, home services, DNS, and DNSv6. It runs on launch and repeats every five minutes while open. When you return to the app, it runs if the last check is at least five minutes old. It also reruns when Wi-Fi comes back after a check without Wi-Fi. Tap **Check Now** to run it immediately or a row to see its results. The app targets the Pixel 5 running Android 14.
 
 ## Screenshots
 
@@ -18,13 +18,13 @@ NetworkCheck checks Wi-Fi, internet access, IPv4, IPv6, home services, DNS, and 
 | --- | --- | --- |
 | <img src="docs/screenshots/add-service.png" width="220" alt="Dialog for adding a TCP service check"> | <img src="docs/screenshots/discover.png" width="220" alt="mDNS service type selection"> | <img src="docs/screenshots/updates.png" width="220" alt="Automatic app update settings"> |
 
-| Home configuration status | Update available |
+| Home configuration and shared history | Update available |
 | --- | --- |
-| <img src="docs/screenshots/home-status.png" width="220" alt="Home configuration status dialog with a Scan button"> | <img src="docs/screenshots/update-available.png" width="220" alt="A green update indicator on the GitHub icon"> |
+| <img src="docs/screenshots/home-status.png" width="220" alt="Home configuration dialog with the active settings and recent checks from all users"> | <img src="docs/screenshots/update-available.png" width="220" alt="A green update indicator on the GitHub icon"> |
 
-| Wi-Fi identification | Offline result queue |
-| --- | --- |
-| <img src="docs/screenshots/wifi-identification.png" width="220" alt="Home configuration dialog explaining the precise location permission"> | <img src="docs/screenshots/results-queued.png" width="220" alt="Saved server settings with a result waiting to sync"> |
+| Wi-Fi identification | Offline result queue | Empty server history |
+| --- | --- | --- |
+| <img src="docs/screenshots/wifi-identification.png" width="220" alt="Home configuration dialog explaining the precise location permission"> | <img src="docs/screenshots/results-queued.png" width="220" alt="Saved server settings with a result waiting to sync"> | <img src="docs/screenshots/history-empty.png" width="220" alt="Home configuration dialog when the server has no logged checks yet"> |
 
 ## Share settings on your home network
 
@@ -37,6 +37,8 @@ A green dot on the home service icon means the server is reachable. When it is o
 Allow precise location from the home configuration dialog so Android can provide the Wi-Fi name and access point. The app uses that information to remember where it found the server. On a familiar network it saves each eligible result, even if the server is offline. It sends pending results only when it rediscovers the same server on that Wi-Fi while open. The home configuration dialog shows how many are waiting.
 
 **Check Now** always runs the checks. The app records unchanged sets of statuses at most once every five minutes for each Wi-Fi and server pairing. A change to any check status is recorded immediately. A result includes the Wi-Fi name, check time, and seven check statuses. The access point identifier stays on the device.
+
+Tap the home service icon to view the server's current configuration and up to 20 recent reports from all users. The history shows the check time and each status. It omits users' names, Wi-Fi names, and report identifiers. Any client on the trusted LAN can read this history. Install the latest home service to enable it.
 
 ## Set up home services
 

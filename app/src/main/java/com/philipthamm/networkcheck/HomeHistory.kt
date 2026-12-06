@@ -14,8 +14,10 @@ internal data class HomeBinding(val ssid: String, val serverId: String) {
 
 internal data class PendingReport(val id: String, val data: JSONObject)
 
+internal const val CHECK_INTERVAL_MS = 5 * 60 * 1000L
+
 internal fun shouldRecord(now: Long, lastTime: Long, statuses: String, lastStatuses: String): Boolean =
-    statuses != lastStatuses || now < lastTime || now - lastTime >= 5 * 60 * 1000L
+    statuses != lastStatuses || now < lastTime || now - lastTime >= CHECK_INTERVAL_MS
 
 internal class HomeHistory(context: Context) : SQLiteOpenHelper(
     context, File(context.noBackupFilesDir, "home-history.db").absolutePath, null, 1,
