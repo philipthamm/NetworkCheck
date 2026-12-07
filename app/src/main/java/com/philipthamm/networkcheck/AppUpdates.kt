@@ -39,6 +39,9 @@ internal object AppUpdates {
     const val OPEN_UPDATE = "open_update"
     private const val PERIODIC = 11
     private const val NOW = 12
+    const val MANUAL = 14
+    private const val PERMISSION = "permission"
+    private const val MANUAL_PERMISSION = "manual_permission"
     private const val NOTIFICATION = 11
     private const val CHANNEL = "updates"
     private const val HOUR = 60 * 60 * 1000L
@@ -60,7 +63,10 @@ internal object AppUpdates {
                 cancel(PERIODIC)
                 cancel(NOW)
             }
-            clearSession(context, abandon = true)
+            val state = prefs(context)
+            if (!state.getBoolean("session_manual", false) && state.getString("action", null) != MANUAL_PERMISSION) {
+                clearSession(context, abandon = true)
+            }
         }
     }
 
@@ -72,11 +78,19 @@ internal object AppUpdates {
         }
     }
 
-    fun request(context: Context) {
-        if (BuildConfig.DEBUG) return
+    private fun request(context: Context, manual: Boolean = false) {
+        if (BuildConfig.DEBUG || (!manual && !enabled(context))) return
+        val id = if (manual) MANUAL else NOW
         val scheduler = context.getSystemService(JobScheduler::class.java)
-        if (scheduler.getPendingJob(NOW) == null) {
-            scheduler.schedule(job(context, NOW).setMinimumLatency(0).build())
+        if (scheduler.getPendingJob(id) == null) {
+            scheduler.schedule(job(context, id).setMinimumLatency(0).build())
+        }
+    }
+
+    fun resumeAfterPermission(context: Context) {
+        val action = prefs(context).getString("action", null)
+        if ((action == PERMISSION || action == MANUAL_PERMISSION) && context.packageManager.canRequestPackageInstalls()) {
+            request(context, manual = action == MANUAL_PERMISSION)
         }
     }
 
@@ -104,18 +118,18 @@ internal object AppUpdates {
         else if (state.getInt("session", -1) < 0) status(context, "The app is up to date.")
     }
 
-    private fun job(context: Context, id: Int) = JobInfo.Builder(id, ComponentName(context, UpdateJob::class.java))
-        .setRequiredNetwork(NetworkRequest.Builder()
-            .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
-            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    private fun job(context: Context, id: Int): JobInfo.Builder {
+        val network = NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        if (id != MANUAL) network.addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
             .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
-            .build())
+        return JobInfo.Builder(id, ComponentName(context, UpdateJob::class.java)).setRequiredNetwork(network.build())
+    }
 
-    fun run(context: Context, source: ReleaseSource, cancelled: AtomicBoolean) {
+    fun run(context: Context, source: ReleaseSource, cancelled: AtomicBoolean, manual: Boolean) {
         val prefs = prefs(context)
-        fun active() = !cancelled.get() && !Thread.currentThread().isInterrupted
-        fun installing() = active() && enabled(context)
-        if (!active() || (enabled(context) && prefs.getLong("retry_after", 0) > System.currentTimeMillis())) return
+        fun active() = !cancelled.get() && !Thread.currentThread().isInterrupted && (manual || enabled(context))
+        if (!active() || (!manual && (prefs.getLong("retry_after", 0) > System.currentTimeMillis() ||
+                prefs.getString("action", null) == MANUAL_PERMISSION))) return
         val installer = context.packageManager.packageInstaller
         val current = prefs.getInt("session", -1)
         if (current >= 0) {
@@ -125,25 +139,26 @@ internal object AppUpdates {
             clearSession(context, abandon = true)
         }
         try {
+            if (manual) status(context, "Checking for updates…")
             val result = source.latest()?.takeIf { newerVersion(it.version, BuildConfig.VERSION_NAME) }
             if (!active()) return
             prefs.edit().putLong("checked", System.currentTimeMillis())
                 .putString("available_version", result?.version).apply()
-            if (!installing()) return
             if (result == null) {
                 status(context, "The app is up to date.")
                 return
             }
             if (!context.packageManager.canRequestPackageInstalls()) {
-                status(context, "Version ${result.version} is available. Allow installs from this source.", "permission")
+                status(context, "Version ${result.version} is available. Allow installs from this source.",
+                    if (manual) MANUAL_PERMISSION else PERMISSION)
                 notifyUpdate(context)
                 return
             }
             val apk = File.createTempFile("update-", ".apk", context.cacheDir)
             try {
                 status(context, "Downloading version ${result.version}…")
-                source.download(result, apk, ::installing)
-                if (!installing()) return
+                source.download(result, apk, ::active)
+                if (!active()) return
                 verifyUpdateApk(context, apk, result)
                 val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
                 params.setAppPackageName(context.packageName)
@@ -157,13 +172,14 @@ internal object AppUpdates {
                             apk.inputStream().use { input -> input.copyTo(output) }
                             session.fsync(output)
                         }
-                        if (!installing()) return
-                        check(prefs.edit().putInt("session", id).putLong("session_time", System.currentTimeMillis()).commit())
+                        if (!active()) return
+                        check(prefs.edit().putInt("session", id).putLong("session_time", System.currentTimeMillis())
+                            .putBoolean("session_manual", manual).commit())
                         val resultIntent = Intent(context, UpdateReceiver::class.java)
                             .setAction(INSTALL_RESULT).putExtra("owned_session", id)
                         val callback = PendingIntent.getBroadcast(context, id, resultIntent,
                             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE)
-                        if (!installing()) return
+                        if (!active()) return
                         status(context, "Installing version ${result.version}…")
                         session.commit(callback.intentSender)
                         committed = true
@@ -178,7 +194,8 @@ internal object AppUpdates {
                 apk.delete()
             }
         } catch (_: Exception) {
-            if (installing()) status(context, "The update could not be completed. The app will try again later.")
+            if (active()) status(context, if (manual) "The update could not be completed. You can try again."
+                else "The update could not be completed. The app will try again later.")
         }
     }
 
@@ -190,7 +207,8 @@ internal object AppUpdates {
         val prefs = prefs(context)
         val id = prefs.getInt("session", -1)
         if (abandon && id >= 0) runCatching { context.packageManager.packageInstaller.abandonSession(id) }
-        prefs.edit().remove("session").remove("session_time").remove("confirmation").remove("action").remove("status").remove("retry_after").apply()
+        prefs.edit().remove("session").remove("session_time").remove("session_manual").remove("confirmation")
+            .remove("action").remove("status").remove("retry_after").apply()
         context.getSystemService(NotificationManager::class.java).cancel(NOTIFICATION)
     }
 
@@ -228,14 +246,12 @@ internal object AppUpdates {
         val notifications = dialog.getButton(AlertDialog.BUTTON_NEUTRAL)
         fun render() {
             val action = prefs.getString("action", null)
-            message.text = when {
-                BuildConfig.DEBUG -> "App updates are available in the signed release."
-                !enabled(activity) -> "Automatic updates are off."
-                else -> prefs.getString("status", "Automatic downloads use unmetered Wi-Fi.")
-            }
-            check.isEnabled = enabled(activity)
+            message.text = if (BuildConfig.DEBUG) "App updates are available in the signed release."
+                else prefs.getString("status", if (enabled(activity)) "Automatic downloads use unmetered Wi-Fi."
+                    else "You can check and install updates manually using any internet connection.")
+            check.isEnabled = !BuildConfig.DEBUG
             check.text = when (action) {
-                "permission" -> "Allow"
+                PERMISSION, MANUAL_PERMISSION -> "Allow"
                 "confirmation" -> "Install"
                 else -> "Check now"
             }
@@ -248,15 +264,18 @@ internal object AppUpdates {
         dialog.setOnDismissListener { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
         check.setOnClickListener {
             when (prefs.getString("action", null)) {
-                "permission" -> activity.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                    Uri.parse("package:${activity.packageName}")))
+                PERMISSION, MANUAL_PERMISSION -> {
+                    prefs.edit().putString("action", MANUAL_PERMISSION).apply()
+                    activity.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:${activity.packageName}")))
+                }
                 "confirmation" -> prefs.getString("confirmation", null)?.let {
                     runCatching { activity.startActivity(Intent.parseUri(it, Intent.URI_INTENT_SCHEME)) }
                 }
                 else -> {
                     prefs.edit().remove("retry_after").apply()
-                    status(activity, "Update check scheduled. Connect to unmetered Wi-Fi.")
-                    request(activity)
+                    status(activity, "Update check scheduled. An internet connection is required.")
+                    request(activity, manual = true)
                 }
             }
         }
@@ -268,46 +287,46 @@ internal object AppUpdates {
 }
 
 class UpdateJob : JobService() {
+    private data class Work(val cancelled: AtomicBoolean, val task: Future<*>) {
+        fun cancel() {
+            cancelled.set(true)
+            task.cancel(true)
+        }
+    }
+
     private val worker = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
-    private var running: JobParameters? = null
-    private var cancelled: AtomicBoolean? = null
-    private var work: Future<*>? = null
+    private val running = mutableMapOf<Int, Work>()
 
     override fun onStartJob(params: JobParameters): Boolean {
         val network = params.network ?: return false
-        if (running != null || BuildConfig.DEBUG) return false
+        val id = params.jobId
+        if (running.containsKey(id) || BuildConfig.DEBUG) return false
         val token = AtomicBoolean()
-        cancelled = token
-        running = params
-        work = worker.submit {
+        val work = worker.submit {
             try {
-                AppUpdates.run(applicationContext, ReleaseSource(network), token)
+                AppUpdates.run(applicationContext, ReleaseSource(network), token, manual = id == AppUpdates.MANUAL)
             } finally {
                 main.post {
-                    if (running === params) {
-                        running = null
+                    if (running[id]?.cancelled === token) {
+                        running.remove(id)
                         jobFinished(params, false)
                     }
                 }
             }
         }
+        running[id] = Work(token, work)
         return true
     }
 
     override fun onStopJob(params: JobParameters): Boolean {
-        if (running === params) cancel()
-        return AppUpdates.enabled(this)
-    }
-
-    private fun cancel() {
-        cancelled?.set(true)
-        work?.cancel(true)
-        running = null
+        running.remove(params.jobId)?.cancel()
+        return params.jobId == AppUpdates.MANUAL || AppUpdates.enabled(this)
     }
 
     override fun onDestroy() {
-        cancel()
+        running.values.forEach { it.cancel() }
+        running.clear()
         worker.shutdownNow()
         super.onDestroy()
     }
@@ -329,7 +348,7 @@ class UpdateReceiver : BroadcastReceiver() {
             PackageInstaller.STATUS_SUCCESS -> AppUpdates.clearSession(context)
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                 val confirmation = intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
-                if (!AppUpdates.enabled(context) || confirmation == null) {
+                if (confirmation == null || (!AppUpdates.enabled(context) && !prefs.getBoolean("session_manual", false))) {
                     AppUpdates.clearSession(context, abandon = true)
                     return
                 }
