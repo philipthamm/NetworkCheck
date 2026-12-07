@@ -144,6 +144,23 @@ internal class HomeConfigurationSource(private val discovery: Discovery) {
         }
     }
 
+    suspend fun sync(
+        network: Network,
+        server: HomeServer,
+        history: HomeHistory,
+        binding: HomeBinding,
+        isCurrent: () -> Boolean,
+    ): Boolean {
+        var synced = false
+        while (isCurrent()) {
+            val reports = runCatching { history.pending(binding) }.getOrNull() ?: break
+            if (reports.isEmpty() || !send(network, server, reportBatch(binding, reports))) break
+            if (runCatching { history.acknowledge(reports) }.isFailure) break
+            synced = true
+        }
+        return synced
+    }
+
     private fun HttpURLConnection.readJson(): String {
         val deadline = SystemClock.elapsedRealtime() + 5_000
         check(responseCode == HttpURLConnection.HTTP_OK)

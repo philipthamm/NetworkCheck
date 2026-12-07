@@ -21,6 +21,7 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Spinner
+import android.widget.Switch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -29,6 +30,7 @@ internal class HomeScreen(
     private val context: Activity,
     scan: () -> Unit,
     allow: () -> Unit,
+    openPermissions: () -> Unit,
     back: () -> Unit,
 ) {
     private val configuration = context.text("", 15f)
@@ -36,6 +38,21 @@ internal class HomeScreen(
         setText(R.string.allow_precise_location)
         isAllCaps = false
         setOnClickListener { allow() }
+    }
+    private val backgroundStatus = context.text("", 14f, MUTED)
+    private val backgroundPermission = Button(context).apply {
+        text = "Open app permissions"
+        isAllCaps = false
+        setOnClickListener { openPermissions() }
+    }
+    private val backgroundToggle = Switch(context).apply {
+        text = "Background checks"
+        setTextColor(PAPER)
+        minimumHeight = context.dp(48)
+        setOnClickListener {
+            BackgroundChecks.setEnabled(context, isChecked)
+            updateBackground()
+        }
     }
     private val history = context.column()
     private val search = EditText(context).apply {
@@ -86,6 +103,15 @@ internal class HomeScreen(
                     addView(configuration)
                     addView(allowButton)
                 })
+                addView(context.column().apply {
+                    padding(14, 10)
+                    background = context.panel(PANEL, 16)
+                    addView(backgroundToggle, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+                    addView(backgroundStatus)
+                    addView(backgroundPermission)
+                }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
+                    topMargin = context.dp(8)
+                })
                 addView(context.text("Recent checks · All users", 18f, bold = true).apply {
                     setPadding(0, context.dp(20), 0, context.dp(8))
                     setAccessibilityHeading(true)
@@ -125,6 +151,7 @@ internal class HomeScreen(
     }
 
     fun update(home: HomeConfiguration, identify: Boolean, queue: String?) {
+        updateBackground()
         allowButton.visibility = if (identify) View.VISIBLE else View.GONE
         configuration.text = buildString {
             append(home.status)
@@ -144,6 +171,20 @@ internal class HomeScreen(
             showEmpty("Loading recent checks…")
         }
         source = home.server
+    }
+
+    private fun updateBackground() {
+        val enabled = BackgroundChecks.enabled(context)
+        val canIdentify = canIdentifyWifi(context)
+        val allowed = BackgroundChecks.hasPermission(context)
+        backgroundToggle.isChecked = enabled
+        backgroundPermission.visibility = if (enabled && canIdentify && !allowed) View.VISIBLE else View.GONE
+        backgroundStatus.text = when {
+            !enabled -> "Background checks are off."
+            !canIdentify -> "Allow precise location to identify Wi-Fi in the background."
+            !allowed -> "Choose Location → Allow all the time in Android app permissions. NetworkCheck uses this access to identify Wi-Fi."
+            else -> "Checks run about every 15 minutes on saved Wi-Fi networks. Android may delay them."
+        }
     }
 
     fun showReports(next: List<HomeReport>?) {

@@ -18,6 +18,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS
 import android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS
 import android.util.TypedValue
 import android.view.Gravity
@@ -113,6 +114,7 @@ class MainActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
+        BackgroundChecks.openActivities++
         foreground = true
         refreshHome()
         scheduleCheck()
@@ -122,6 +124,7 @@ class MainActivity : Activity() {
     }
 
     override fun onStop() {
+        BackgroundChecks.openActivities--
         foreground = false
         handler.removeCallbacks(autoCheck)
         homeRefresh?.cancel()
@@ -134,6 +137,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        BackgroundChecks.schedule(this)
         updateWifiIdentification()
         val requestedPermission = AppUpdates.prefs(this).getString("action", null) == "permission"
         if (requestedPermission && packageManager.canRequestPackageInstalls()) AppUpdates.request(this)
@@ -238,7 +242,10 @@ class MainActivity : Activity() {
     }
 
     private fun showHomeScreen() {
-        val screen = HomeScreen(this, { refreshHome(forceDiscovery = true) }, ::requestWifiIdentification, ::showMain)
+        val screen = HomeScreen(
+            this, { refreshHome(forceDiscovery = true) }, ::requestWifiIdentification,
+            ::openAppPermissions, ::showMain,
+        )
         homeScreen = screen
         onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, back)
         setContentView(screen.view)
@@ -277,6 +284,10 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun openAppPermissions() {
+        startActivity(Intent(ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
+    }
+
     private fun updateWifiIdentification() {
         val enabled = wifi.canIdentify
         if (identificationEnabled != enabled) {
@@ -289,7 +300,10 @@ class MainActivity : Activity() {
 
     override fun onRequestPermissionsResult(code: Int, permissions: Array<String>, grants: IntArray) {
         super.onRequestPermissionsResult(code, permissions, grants)
-        if (code == WIFI_PERMISSION) updateWifiIdentification()
+        if (code == WIFI_PERMISSION) {
+            BackgroundChecks.schedule(this)
+            updateWifiIdentification()
+        }
     }
 
     private fun showUpdateDot() {
@@ -375,15 +389,13 @@ class MainActivity : Activity() {
         val server = home.server ?: return
         val binding = homeBinding() ?: return
         homeSync = scope.launch {
-            var synced = false
-            while (wifi.current() == network && homeBinding() == binding && home.server?.results == server.results) {
-                val reports = runCatching { history.pending(binding) }.getOrNull() ?: break
-                if (reports.isEmpty() || !homeSource.send(network, server, reportBatch(binding, reports))) break
-                if (runCatching { history.acknowledge(reports) }.isFailure) break
-                synced = true
-                homeScreen?.let(::updateHomeScreen)
+            val synced = homeSource.sync(network, server, history, binding) {
+                wifi.current() == network && homeBinding() == binding && home.server?.results == server.results
             }
-            if (synced) refreshReports()
+            if (synced) {
+                homeScreen?.let(::updateHomeScreen)
+                refreshReports()
+            }
         }
     }
 

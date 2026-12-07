@@ -15,6 +15,10 @@ import android.os.Looper
 
 internal data class WifiIdentity(val ssid: String, val accessPoint: String)
 
+internal fun canIdentifyWifi(context: Context): Boolean =
+    context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) ==
+        PackageManager.PERMISSION_GRANTED && context.getSystemService(LocationManager::class.java).isLocationEnabled
+
 internal class Wifi(
     private val context: Context,
     private val connectivity: ConnectivityManager,
@@ -53,9 +57,7 @@ internal class Wifi(
 
     init { register() }
 
-    val canIdentify: Boolean
-        get() = context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) ==
-            PackageManager.PERMISSION_GRANTED && context.getSystemService(LocationManager::class.java).isLocationEnabled
+    val canIdentify: Boolean get() = canIdentifyWifi(context)
 
     fun identity(network: Network?): WifiIdentity? = if (canIdentify) identities[network] else null
 
