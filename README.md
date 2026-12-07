@@ -18,13 +18,13 @@ NetworkCheck checks Wi-Fi, internet access, IPv4, IPv6, home services, DNS, and 
 | --- | --- | --- |
 | <img src="docs/screenshots/add-service.png" width="220" alt="Dialog for adding a TCP service check"> | <img src="docs/screenshots/discover.png" width="220" alt="mDNS service type selection"> | <img src="docs/screenshots/updates.png" width="220" alt="Automatic app update settings"> |
 
-| Home Service and shared history | Filtered history | Update available |
-| --- | --- | --- |
-| <img src="docs/screenshots/home-status.png" width="220" alt="Home Service page with the active settings and recent checks from all users"> | <img src="docs/screenshots/history-filtered.png" width="220" alt="Home Service history filtered by IPv6 status and a search query"> | <img src="docs/screenshots/update-available.png" width="220" alt="A green update indicator on the GitHub icon"> |
+| Home Service and shared history | Filtered history | Background permission | Update available |
+| --- | --- | --- | --- |
+| <img src="docs/screenshots/home-status.png" width="220" alt="Home Service page with background checks enabled and recent checks from all users"> | <img src="docs/screenshots/history-filtered.png" width="220" alt="Home Service history filtered by IPv6 status and a search query"> | <img src="docs/screenshots/background-permission.png" width="220" alt="Home Service explains where to allow background Wi-Fi identification in Android settings"> | <img src="docs/screenshots/update-available.png" width="220" alt="A green update indicator on the GitHub icon"> |
 
-| Wi-Fi identification | Offline result queue | Empty server history |
-| --- | --- | --- |
-| <img src="docs/screenshots/wifi-identification.png" width="220" alt="Home Service page explaining the precise location permission"> | <img src="docs/screenshots/results-queued.png" width="220" alt="Saved server settings with a result waiting to sync"> | <img src="docs/screenshots/history-empty.png" width="220" alt="Home Service page when the server has no logged checks yet"> |
+| Wi-Fi identification | Offline result queue | Empty server history | Background checks off |
+| --- | --- | --- | --- |
+| <img src="docs/screenshots/wifi-identification.png" width="220" alt="Home Service page explaining the precise location permission"> | <img src="docs/screenshots/results-queued.png" width="220" alt="Saved server settings with a result waiting to sync"> | <img src="docs/screenshots/history-empty.png" width="220" alt="Home Service page when the server has no logged checks yet"> | <img src="docs/screenshots/background-off.png" width="220" alt="Home Service with background checks switched off"> |
 
 ## Share settings on your home network
 
@@ -34,11 +34,19 @@ A gray dot indicates that the app is checking for the server or that Wi-Fi is di
 
 ## Sync check results
 
-Allow precise location from **Home Service** so Android can provide the Wi-Fi name and access point. The app uses that information to remember where it found the server. On a familiar network it saves each eligible result, even if the server is offline. It sends pending results only when it verifies the same server on that Wi-Fi while open. **Home Service** shows how many are waiting.
+Allow precise location from **Home Service** so Android can provide the Wi-Fi name and access point. The app uses that information to remember where it found the server. On a familiar network it saves each eligible result, even if the server is offline. It sends pending results when it verifies the same server on that Wi-Fi. **Home Service** shows how many are waiting.
 
 **Check Now** always runs the checks. The app records unchanged sets of statuses at most once every five minutes for each Wi-Fi and server pairing. A change to any check status is recorded immediately. A result includes the Wi-Fi name, check time, and seven check statuses. The access point identifier stays on the device.
 
 **Home Service** shows the current configuration and up to 20 recent reports from all users. Find a report by date, time, or a phrase such as `IPv6 Failed`. Choose a check and a status to narrow the results. With **All checks** selected, the status filter matches any check in the report. The history shows only times and check statuses. Any client on the trusted LAN can read it.
+
+## Background checks
+
+Open **Home Service** while connected to your Wi-Fi and let the app find and remember the server. Leave **Background checks** on. After allowing precise location, tap **Open app permissions** and select **Permissions → Location → Allow all the time** in Android settings. Android requires this access to identify Wi-Fi while the app is closed. NetworkCheck uses it for the Wi-Fi name and access point.
+
+Android schedules a check about every 15 minutes on a saved Wi-Fi network. The schedule survives a reboot. Android can delay runs when the phone is idle or restricts background activity. A force stop pauses the schedule until you reopen the app. A run requires a connection to a saved Wi-Fi access point and can measure an internet outage while that Wi-Fi is still connected.
+
+Background checks use the server settings last saved for that access point when the Home Service is offline. Results remain queued and are sent on a later check when the same server can be verified. The reports appear in the shared history alongside foreground runs.
 
 ## Set up home services
 
@@ -83,7 +91,7 @@ Use the serial shown by `adb devices`, replace the filename for each state, and 
 
 Install `NetworkCheck.apk` from the [GitHub releases](https://github.com/philipthamm/NetworkCheck/releases/latest).
 
-The signed release checks for a newer version immediately when opened using Android's active internet connection. The GitHub icon opens the repository and shows a green dot when it links to a newer release. Automatic downloads and periodic background checks use unmetered Wi-Fi. The app verifies the APK size, SHA-256 digest, package name, version, and signature before installation. Android may ask you to allow the installation source or approve an individual update. In **Settings → App updates**, you can check manually or turn automatic updates on or off.
+The signed release checks for a newer version immediately when opened using Android's active internet connection. The GitHub icon opens the repository and shows a green dot when it links to a newer release. Automatic downloads and periodic update checks use unmetered Wi-Fi. The app verifies the APK size, SHA-256 digest, package name, version, and signature before installation. Android may ask you to allow the installation source or approve an individual update. In **Settings → App updates**, you can check manually or turn automatic updates on or off.
 
 The original debug APK uses a different signature. To switch to the signed release, uninstall the debug app first. Uninstalling clears that app's local settings.
 
