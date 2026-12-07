@@ -14,9 +14,9 @@ NetworkCheck checks Wi-Fi, internet access, IPv4, IPv6, home services, DNS, and 
 | --- | --- | --- | --- |
 | <img src="docs/screenshots/details.png" width="220" alt="Diagnostic details with a Copy button"> | <img src="docs/screenshots/ipv6-details.png" width="220" alt="IPv6 check fails when Wi-Fi has no usable IPv6 route"> | <img src="docs/screenshots/settings-local.png" width="220" alt="Local settings with home configuration scan and editable checks"> | <img src="docs/screenshots/settings-managed.png" width="220" alt="Read-only DNS and service settings supplied by the home configuration server"> |
 
-| Add a service | Discover a service | App updates |
-| --- | --- | --- |
-| <img src="docs/screenshots/add-service.png" width="220" alt="Dialog for adding a TCP service check"> | <img src="docs/screenshots/discover.png" width="220" alt="mDNS service type selection"> | <img src="docs/screenshots/updates.png" width="220" alt="Automatic app update settings"> |
+| Add a service | Discover a service | App updates | Manual update over mobile data |
+| --- | --- | --- | --- |
+| <img src="docs/screenshots/add-service.png" width="220" alt="Dialog for adding a TCP service check"> | <img src="docs/screenshots/discover.png" width="220" alt="mDNS service type selection"> | <img src="docs/screenshots/updates.png" width="220" alt="Automatic app update settings"> | <img src="docs/screenshots/updates-mobile.png" width="220" alt="Manual update check available over mobile data with automatic updates turned off"> |
 
 | Home Service and shared history | Filtered history | Background permission | Update available |
 | --- | --- | --- | --- |
@@ -91,7 +91,7 @@ Use the serial shown by `adb devices`, replace the filename for each state, and 
 
 Install `NetworkCheck.apk` from the [GitHub releases](https://github.com/philipthamm/NetworkCheck/releases/latest).
 
-The signed release checks for a newer version immediately when opened using Android's active internet connection. The GitHub icon opens the repository and shows a green dot when it links to a newer release. Automatic downloads and periodic update checks use unmetered Wi-Fi. The app verifies the APK size, SHA-256 digest, package name, version, and signature before installation. Android may ask you to allow the installation source or approve an individual update. In **Settings → App updates**, you can check manually or turn automatic updates on or off.
+The signed release checks for a newer version immediately when opened using Android's active internet connection. The GitHub icon opens the repository and shows a green dot when it links to a newer release. Automatic downloads and periodic update checks use unmetered Wi-Fi. In **Settings → App updates**, tap **Check now** to check and start an update using any internet connection, including mobile data. This works even when automatic updates are turned off. The app verifies the APK size, SHA-256 digest, package name, version, and signature before installation. Android may ask you to allow the installation source or approve an individual update.
 
 The original debug APK uses a different signature. To switch to the signed release, uninstall the debug app first. Uninstalling clears that app's local settings.
 

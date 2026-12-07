@@ -139,8 +139,7 @@ class MainActivity : Activity() {
         super.onResume()
         BackgroundChecks.schedule(this)
         updateWifiIdentification()
-        val requestedPermission = AppUpdates.prefs(this).getString("action", null) == "permission"
-        if (requestedPermission && packageManager.canRequestPackageInstalls()) AppUpdates.request(this)
+        AppUpdates.resumeAfterPermission(this)
     }
 
     private fun showMain() {
