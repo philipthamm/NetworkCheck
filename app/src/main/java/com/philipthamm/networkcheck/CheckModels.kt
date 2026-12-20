@@ -16,7 +16,11 @@ internal enum class Status(val label: String) {
 internal data class Result(val status: Status, val detail: String)
 
 internal fun internetResult(ipv4: Result, ipv6: Result) = Result(
-    if (ipv4.status == Status.PASS || ipv6.status == Status.PASS) Status.PASS else Status.FAIL,
+    when {
+        ipv4.status == Status.PASS || ipv6.status == Status.PASS -> Status.PASS
+        ipv4.status == Status.WARNING || ipv6.status == Status.WARNING -> Status.WARNING
+        else -> Status.FAIL
+    },
     "IPv4 · ${ipv4.detail}\nIPv6 · ${ipv6.detail}"
 )
 

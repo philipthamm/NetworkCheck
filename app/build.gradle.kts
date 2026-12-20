@@ -11,8 +11,8 @@ android {
         applicationId = "com.philipthamm.networkcheck"
         minSdk = 34
         targetSdk = 34
-        versionCode = 11
-        versionName = "1.6.1"
+        versionCode = 12
+        versionName = "1.7.0"
     }
 
     buildFeatures.buildConfig = true

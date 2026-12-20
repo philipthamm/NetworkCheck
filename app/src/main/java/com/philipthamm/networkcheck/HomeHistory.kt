@@ -52,16 +52,17 @@ internal class HomeHistory(context: Context) : SQLiteOpenHelper(
         )
     }
 
-    fun record(home: HomeBinding, results: Map<Check, Result>, now: Long) = transaction { db ->
+    fun record(home: HomeBinding, results: Map<Check, Result>, now: Long, diagnostic: String, force: Boolean = false) = transaction { db ->
         val statuses = Check.entries.joinToString(",") { results.getValue(it).status.name }
         val due = db.rawQuery(
             "SELECT checked_at, statuses FROM last_report WHERE ssid=? AND server=?", home.arguments,
         ).use { !it.moveToFirst() || shouldRecord(now, it.getLong(0), statuses, it.getString(1)) }
-        if (!due) return@transaction
+        if (!force && !due && !results.hasProbeFailure()) return@transaction
         val checks = JSONObject()
         Check.entries.forEach { checks.put(it.name.lowercase(), results.getValue(it).status.name.lowercase()) }
         val id = UUID.randomUUID().toString()
         val document = JSONObject().put("id", id).put("ssid", home.ssid).put("checkedAt", now).put("checks", checks)
+        document.put("diagnostic", diagnostic.take(3000).trimEnd { Character.isHighSurrogate(it) })
         db.execSQL("INSERT INTO pending VALUES (?, ?, ?, ?)", arrayOf(id, home.ssid, home.serverId, document.toString()))
         db.execSQL("INSERT OR REPLACE INTO last_report VALUES (?, ?, ?, ?)", arrayOf<Any>(home.ssid, home.serverId, now, statuses))
         db.execSQL("DELETE FROM pending WHERE rowid IN (SELECT rowid FROM pending ORDER BY rowid DESC LIMIT -1 OFFSET 512)")
@@ -95,9 +96,12 @@ internal class HomeHistory(context: Context) : SQLiteOpenHelper(
     }
 }
 
-internal fun reportBatch(home: HomeBinding, reports: List<PendingReport>): ByteArray {
+internal fun reportBatch(home: HomeBinding, reports: List<PendingReport>, includeDiagnostics: Boolean = true): ByteArray {
     val entries = JSONArray()
-    reports.forEach { entries.put(it.data) }
+    reports.forEach {
+        val document = if (includeDiagnostics) it.data else JSONObject(it.data.toString()).apply { remove("diagnostic") }
+        entries.put(document)
+    }
     return JSONObject().put("version", 1).put("serverId", home.serverId).put("reports", entries)
         .toString().toByteArray(Charsets.UTF_8)
 }

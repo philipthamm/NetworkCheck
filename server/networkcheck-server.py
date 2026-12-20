@@ -10,6 +10,8 @@ from pathlib import Path
 
 MAX_CONFIG_BYTES = 64 * 1024
 MAX_REPORTS = 32
+MAX_REPORT_BYTES = 640 * 1024
+MAX_DIAGNOSTIC_LENGTH = 3000
 RECENT_REPORTS = 20
 CHECKS = {"wifi", "internet", "ipv4", "ipv6", "home", "dns", "dns_v6"}
 STATUSES = ("pass", "fail", "warning", "skipped")
@@ -20,6 +22,9 @@ def initialize(path):
         db.execute("CREATE TABLE IF NOT EXISTS identity (slot INTEGER PRIMARY KEY, id TEXT NOT NULL)")
         db.execute("CREATE TABLE IF NOT EXISTS results (id TEXT UNIQUE NOT NULL, ssid TEXT NOT NULL, "
                    "checked_at INTEGER NOT NULL, checks TEXT NOT NULL)")
+        columns = {column[1] for column in db.execute("PRAGMA table_info(results)")}
+        if "diagnostic" not in columns:
+            db.execute("ALTER TABLE results ADD COLUMN diagnostic TEXT")
         db.execute("INSERT OR IGNORE INTO identity VALUES (1, ?)", (str(uuid.uuid4()),))
         return db.execute("SELECT id FROM identity WHERE slot = 1").fetchone()[0]
 
@@ -35,7 +40,7 @@ def report_rows(body, server_id):
         raise ValueError("Invalid report count")
     rows = []
     for report in reports:
-        if not isinstance(report, dict) or set(report) != {"id", "ssid", "checkedAt", "checks"}:
+        if not isinstance(report, dict) or set(report) - {"diagnostic"} != {"id", "ssid", "checkedAt", "checks"}:
             raise ValueError("Invalid report")
         identifier, ssid, checked_at, checks = (report[key] for key in ("id", "ssid", "checkedAt", "checks"))
         if not isinstance(identifier, str) or str(uuid.UUID(identifier)) != identifier:
@@ -46,7 +51,14 @@ def report_rows(body, server_id):
             raise ValueError("Invalid check time")
         if not isinstance(checks, dict) or set(checks) != CHECKS or any(s not in STATUSES for s in checks.values()):
             raise ValueError("Invalid check statuses")
-        rows.append((identifier, ssid, checked_at, json.dumps(checks, sort_keys=True, separators=(",", ":"))))
+        diagnostic = report.get("diagnostic")
+        if "diagnostic" in report and (not isinstance(diagnostic, str) or
+                                       not 1 <= len(diagnostic) <= MAX_DIAGNOSTIC_LENGTH):
+            raise ValueError("Invalid diagnostic")
+        if diagnostic is not None:
+            diagnostic.encode("utf-8")
+        rows.append((identifier, ssid, checked_at,
+                     json.dumps(checks, sort_keys=True, separators=(",", ":")), diagnostic))
     return rows
 
 
@@ -81,12 +93,18 @@ class ConfigHandler(BaseHTTPRequestHandler):
     def serve_results(self, send_body):
         try:
             with closing(sqlite3.connect(self.server.database)) as db:
-                rows = db.execute("SELECT checked_at, checks FROM results "
+                rows = db.execute("SELECT checked_at, checks, diagnostic FROM results "
                                   "ORDER BY checked_at DESC, rowid DESC LIMIT ?", (RECENT_REPORTS,)).fetchall()
         except sqlite3.Error:
             self.send_error(503, "Result storage unavailable")
             return
-        reports = [{"checkedAt": checked_at, "checks": json.loads(checks)} for checked_at, checks in rows]
+        include_diagnostics = self.headers.get("X-NetworkCheck-Diagnostics") == "1"
+        reports = []
+        for checked_at, checks, diagnostic in rows:
+            report = {"checkedAt": checked_at, "checks": json.loads(checks)}
+            if include_diagnostics and diagnostic is not None:
+                report["diagnostic"] = diagnostic
+            reports.append(report)
         self.serve_json(json.dumps({"version": 1, "reports": reports}).encode("utf-8"), send_body)
 
     def do_POST(self):
@@ -95,7 +113,7 @@ class ConfigHandler(BaseHTTPRequestHandler):
             return
         try:
             length = int(self.headers.get("Content-Length", "0"))
-            if not 0 < length <= MAX_CONFIG_BYTES or self.headers.get_content_type() != "application/json":
+            if not 0 < length <= MAX_REPORT_BYTES or self.headers.get_content_type() != "application/json":
                 raise ValueError("Invalid request body")
             rows = report_rows(self.rfile.read(length), self.server.server_id)
         except (OSError, ValueError, RecursionError):
@@ -103,7 +121,7 @@ class ConfigHandler(BaseHTTPRequestHandler):
             return
         try:
             with closing(sqlite3.connect(self.server.database)) as db, db:
-                db.executemany("INSERT OR IGNORE INTO results (id, ssid, checked_at, checks) VALUES (?, ?, ?, ?)", rows)
+                db.executemany("INSERT OR IGNORE INTO results (id, ssid, checked_at, checks, diagnostic) VALUES (?, ?, ?, ?, ?)", rows)
                 db.execute("DELETE FROM results WHERE rowid IN "
                            "(SELECT rowid FROM results ORDER BY rowid DESC LIMIT -1 OFFSET 10000)")
         except sqlite3.Error:
@@ -129,6 +147,7 @@ class ConfigHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-NetworkCheck-Server-Id", self.server.server_id)
+        self.send_header("X-NetworkCheck-Diagnostics", "1")
         self.end_headers()
         if send_body:
             self.wfile.write(body)
