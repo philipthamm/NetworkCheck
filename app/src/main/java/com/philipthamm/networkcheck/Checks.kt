@@ -3,6 +3,7 @@ package com.philipthamm.networkcheck
 import android.net.DnsResolver
 import android.net.InetAddresses
 import android.net.LinkProperties
+import android.net.IpPrefix
 import android.net.Network
 import android.net.RouteInfo
 import android.os.CancellationSignal
@@ -16,6 +17,8 @@ import java.io.IOException
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.HttpURLConnection
+import java.net.ConnectException
+import java.net.Inet4Address
 import java.net.Inet6Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -24,6 +27,7 @@ import java.net.NoRouteToHostException
 import java.net.Proxy
 import java.net.Socket
 import java.net.SocketTimeoutException
+import java.net.URI
 import java.net.URL
 import java.net.UnknownHostException
 import java.util.concurrent.Executor
@@ -37,6 +41,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Semaphore
@@ -58,7 +63,7 @@ internal class Checks(private val discovery: Discovery, private val main: Execut
         link: LinkProperties?,
         update: (Check, Result) -> Unit,
     ) = coroutineScope {
-        val ipv4 = async { publicHttps(network, "1.1.1.1").also { update(Check.IPV4, it) } }
+        val ipv4 = async { publicFamily(network, "1.1.1.1", "8.8.8.8").also { update(Check.IPV4, it) } }
         val ipv6 = async { publicIpv6(network, link).also { update(Check.IPV6, it) } }
         update(Check.INTERNET, internetResult(ipv4.await(), ipv6.await()))
     }
@@ -80,7 +85,7 @@ internal class Checks(private val discovery: Discovery, private val main: Execut
                 async {
                     val result = withTimeoutOrNull(SERVICE_TIMEOUT_MS) {
                         homeSlots.withPermit { homeService(network, link, service) }
-                    } ?: Result(Status.FAIL, "Timed out.")
+                    } ?: Result(Status.FAIL, "Timed out after $SERVICE_TIMEOUT_MS ms.")
                     result.copy(detail = "${service.label} · ${service.endpoint.summary}\n${result.detail}")
                 }
             }.awaitAll()
@@ -90,21 +95,29 @@ internal class Checks(private val discovery: Discovery, private val main: Execut
 
     private suspend fun publicHttps(network: Network, host: String) = attempt {
         val url = URL("https://$host/")
-        val start = SystemClock.elapsedRealtime()
-        val code = blocking { httpStatus(network, url, "HEAD") }
-        Result(Status.PASS, "$host · HTTPS $code · ${elapsed(start)}")
+        val code = blocking { httpStatus(network, url, "HEAD", timeoutMs = 2_500) }
+        Result(Status.PASS, "$host · HTTPS $code")
     }.withFailureTarget(host)
 
-    private suspend fun publicIpv6(network: Network, link: LinkProperties?): Result {
-        val failures = mutableListOf<String>()
-        for (host in ipv6Probes) {
-            val result = publicHttps(network, "[$host]")
-            if (result.status == Status.PASS) {
-                return result.copy(detail = (failures + result.detail).joinToString("\n"))
-            }
-            failures.add(result.detail)
+    private suspend fun publicFamily(network: Network, primary: String, alternate: String): Result = coroutineScope {
+        val first = publicHttps(network, primary)
+        if (first.status == Status.PASS) return@coroutineScope first
+        val second = async { publicHttps(network, alternate) }
+        val retry = async {
+            delay(2_000)
+            publicHttps(network, primary)
         }
-        val detail = failures.joinToString("\n")
+        val alternateResult = second.await()
+        val retryResult = retry.await()
+        val status = if (alternateResult.status == Status.PASS || retryResult.status == Status.PASS) Status.WARNING
+            else Status.FAIL
+        Result(status, "${first.detail}\nAlternate: ${alternateResult.detail}\nRetry: ${retryResult.detail}")
+    }
+
+    private suspend fun publicIpv6(network: Network, link: LinkProperties?): Result {
+        val result = publicFamily(network, "[${ipv6Probes[0]}]", "[${ipv6Probes[1]}]")
+        if (result.status != Status.FAIL) return result
+        val detail = result.detail
         if (link != null) {
             if (link.linkAddresses.none { it.address is Inet6Address && !it.address.isLinkLocalAddress }) {
                 return Result(Status.FAIL, "Wi-Fi has no IPv6 address usable beyond the local link.\n\n$detail")
@@ -119,32 +132,68 @@ internal class Checks(private val discovery: Discovery, private val main: Execut
         return Result(Status.FAIL, detail)
     }
 
+    suspend fun localProbes(network: Network, link: LinkProperties?, homeEndpoint: URI?): String = coroutineScope {
+        val gateways = link?.routes.orEmpty().filter { it.isDefaultRoute && it.hasGateway() }
+            .mapNotNull { it.gateway }.distinct().groupBy { it is Inet4Address }.values.map { it.first() }
+        val gatewayProbes = gateways.map { gateway ->
+            async { "Gateway: " + tcpProbe(network, scoped(gateway, link), 80).detail }
+        }
+        val homeProbe = async {
+            val target = homeEndpoint?.resolve("config.json")
+            val address = target?.host?.let { runCatching { InetAddresses.parseNumericAddress(it) }.getOrNull() }
+            if (target == null || address !is Inet4Address || target.scheme != "http") {
+                return@async "Home Service by IP: no saved IPv4 endpoint."
+            }
+            val onLink = link?.linkAddresses.orEmpty().any {
+                IpPrefix(it.address, it.prefixLength).contains(address)
+            }
+            if (!onLink) return@async "Home Service by IP: no on-link route to $address."
+            val result = attempt {
+                val status = blocking { httpStatus(network, target.toURL(), "GET", timeoutMs = 1_000) }
+                Result(if (status == 200) Status.PASS else Status.FAIL, "HTTP $status")
+            }
+            "Home Service by IP: $target · ${result.detail}"
+        }
+        (gatewayProbes.awaitAll().ifEmpty { listOf("Gateway: no default route with a gateway.") } +
+            homeProbe.await()).joinToString("\n")
+    }
+
+    private suspend fun tcpProbe(network: Network, address: InetAddress, port: Int): Result {
+        val result = attempt {
+            blocking {
+                network.socketFactory.createSocket().use { socket ->
+                    socket.connect(InetSocketAddress(address, port), 1_000)
+                }
+            }
+            Result(Status.PASS, "Connected")
+        }
+        return result.copy(detail = "${address.hostAddress} · TCP $port · ${result.detail}")
+    }
+
     private suspend fun homeService(network: Network, link: LinkProperties?, service: HomeService) =
         attempt {
-            val start = SystemClock.elapsedRealtime()
             when (val endpoint = service.endpoint) {
                 is Endpoint.Tcp -> {
                     val address = blocking {
                         val addresses = network.getAllByName(endpoint.host).asList()
                         tcp(network, link, addresses, endpoint.port)
                     }
-                    Result(Status.PASS, "TCP · ${address.hostAddress} · ${elapsed(start)}")
+                    Result(Status.PASS, "TCP · ${address.hostAddress}")
                 }
                 is Endpoint.Http -> {
                     val code = blocking { httpStatus(network, endpoint.url.toURL(), "GET") }
-                    Result(if (code in 200..299) Status.PASS else Status.FAIL, "HTTP $code · ${elapsed(start)}")
+                    Result(if (code in 200..299) Status.PASS else Status.FAIL, "HTTP $code")
                 }
                 is Endpoint.Advertised -> {
                     val info = discovery.resolve(network, endpoint)
                         ?: return@attempt Result(Status.FAIL, "mDNS service not found.")
                     val address = blocking { tcp(network, link, info.hostAddresses, info.port) }
-                    Result(Status.PASS, "TCP · ${address.hostAddress} · Port ${info.port} · ${elapsed(start)}")
+                    Result(Status.PASS, "TCP · ${address.hostAddress} · Port ${info.port}")
                 }
             }
         }
 
     private suspend fun systemDns(network: Network, name: String, type: Int): Result = attempt {
-        val start = SystemClock.elapsedRealtime()
         withTimeoutOrNull(DNS_TIMEOUT_MS) {
             suspendCancellableCoroutine { continuation ->
                 val cancel = CancellationSignal()
@@ -158,7 +207,7 @@ internal class Checks(private val discovery: Discovery, private val main: Execut
                             val result = when {
                                 rcode != 0 -> Result(Status.FAIL, "$name · ${Rcode.string(rcode)}.")
                                 addresses.isEmpty() -> Result(Status.FAIL, "$name · No DNS record.")
-                                else -> Result(Status.PASS, "$name · ${elapsed(start)}\n" +
+                                else -> Result(Status.PASS, "$name\n" +
                                     addresses.joinToString(", ") { it.hostAddress ?: "" })
                             }
                             continuation.resume(result)
@@ -172,7 +221,7 @@ internal class Checks(private val discovery: Discovery, private val main: Execut
                     }
                 )
             }
-        } ?: Result(Status.FAIL, "$name · Timed out.")
+        } ?: Result(Status.FAIL, "$name · Timed out after $DNS_TIMEOUT_MS ms.")
     }
 
     private suspend fun ipv6Dns(network: Network, link: LinkProperties?): Result {
@@ -192,9 +241,11 @@ internal class Checks(private val discovery: Discovery, private val main: Execut
     private fun probeDnsServers(network: Network, link: LinkProperties, servers: List<Inet6Address>): Result {
         val start = SystemClock.elapsedRealtime()
         val deadline = start + DNS_TIMEOUT_MS
+        val failures = mutableListOf<String>()
         for (server in servers) {
             if (SystemClock.elapsedRealtime() >= deadline || Thread.currentThread().isInterrupted) break
-            val attemptDeadline = minOf(deadline, SystemClock.elapsedRealtime() + 1_500)
+            val attemptStart = SystemClock.elapsedRealtime()
+            val attemptDeadline = minOf(deadline, attemptStart + 1_500)
             try {
                 val address = scoped(server, link)
                 val request = DnsPacket.query()
@@ -202,14 +253,14 @@ internal class Checks(private val discovery: Discovery, private val main: Execut
                 val truncated = reply.header.getFlag(Flags.TC.toInt())
                 val answer = if (truncated) tcpDns(network, address, request, attemptDeadline) else reply
                 val protocol = if (truncated) "TCP" else "UDP"
-                return Result(Status.PASS, "${address.hostAddress} · $protocol · " +
-                    "${Rcode.string(answer.rcode)} · ${elapsed(start)}")
-            } catch (_: IOException) {
-                // A failed server must not hide another configured IPv6 resolver.
+                val detail = "${address.hostAddress} · $protocol · ${Rcode.string(answer.rcode)} · ${elapsed(attemptStart)}"
+                return Result(Status.PASS, (failures + detail).joinToString("\n"))
+            } catch (error: IOException) {
+                val reason = if (error is SocketTimeoutException) "Timed out" else error.javaClass.simpleName
+                failures += "${server.hostAddress} · $reason · ${elapsed(attemptStart)}"
             }
         }
-        return Result(Status.FAIL, "No matching DNS reply over IPv6 from " +
-            servers.joinToString(", ") { it.hostAddress ?: "?" } + ".")
+        return Result(Status.FAIL, (listOf("No matching DNS reply over IPv6.") + failures).joinToString("\n"))
     }
 
     private fun udpDns(network: Network, address: InetAddress, query: Message, deadline: Long): Message {
@@ -284,11 +335,11 @@ internal class Checks(private val discovery: Discovery, private val main: Execut
         else Inet6Address.getByAddress(null, address.address, networkInterface.index)
     }
 
-    private fun httpStatus(network: Network, url: URL, method: String): Int {
+    private fun httpStatus(network: Network, url: URL, method: String, timeoutMs: Int = CONNECT_TIMEOUT_MS): Int {
         val connection = network.openConnection(url, Proxy.NO_PROXY) as HttpURLConnection
         try {
-            connection.connectTimeout = CONNECT_TIMEOUT_MS
-            connection.readTimeout = CONNECT_TIMEOUT_MS
+            connection.connectTimeout = timeoutMs
+            connection.readTimeout = timeoutMs
             connection.instanceFollowRedirects = false
             connection.useCaches = false
             connection.requestMethod = method
@@ -319,20 +370,27 @@ internal class Checks(private val discovery: Discovery, private val main: Execut
         worker.shutdownNow()
     }
 
-    private suspend fun attempt(work: suspend () -> Result): Result = try {
-        work()
-    } catch (error: CancellationException) {
-        throw error
-    } catch (error: Exception) {
-        val description = when (error) {
-            is UnknownHostException -> "Could not resolve the hostname."
-            is SocketTimeoutException -> "Timed out."
-            is NoRouteToHostException -> "No route to the server."
-            is SSLException -> "TLS connection failed."
-            is SecurityException -> "Android blocked network access."
-            else -> "Connection failed."
+    private suspend fun attempt(work: suspend () -> Result): Result {
+        val start = SystemClock.elapsedRealtime()
+        val result = try {
+            work()
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            val description = when (error) {
+                is UnknownHostException -> "Could not resolve the hostname."
+                is SocketTimeoutException -> "Timed out."
+                is NoRouteToHostException -> "No route to the server."
+                is ConnectException -> if (error.message.orEmpty().contains("ECONNREFUSED")) {
+                    "TCP connection refused."
+                } else "TCP connection failed."
+                is SSLException -> "TLS connection failed."
+                is SecurityException -> "Android blocked network access."
+                else -> "Connection failed (${error.javaClass.simpleName})."
+            }
+            Result(Status.FAIL, description)
         }
-        Result(Status.FAIL, description)
+        return result.copy(detail = "${result.detail} · ${elapsed(start)}")
     }
 
     private fun Result.withFailureTarget(target: String) =

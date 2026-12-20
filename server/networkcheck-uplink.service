@@ -1,0 +1,12 @@
+[Unit]
+Description=NetworkCheck wired uplink measurements
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+ExecStart=/bin/sh /usr/local/lib/networkcheck/networkcheck-uplink.sh
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_NETLINK

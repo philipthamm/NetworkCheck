@@ -19,6 +19,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
@@ -70,6 +71,7 @@ class BackgroundCheckJob : JobService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var running: JobParameters? = null
     private var work: Job? = null
+    private var onNetworkStop: (() -> Unit)? = null
 
     override fun onStartJob(params: JobParameters): Boolean {
         val network = params.network ?: return false
@@ -96,6 +98,7 @@ class BackgroundCheckJob : JobService() {
     override fun onStopJob(params: JobParameters): Boolean {
         if (running === params) {
             running = null
+            onNetworkStop?.invoke()
             work?.cancel()
             work = null
         }
@@ -115,7 +118,13 @@ class BackgroundCheckJob : JobService() {
             !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)) return
 
         val updates = Channel<Unit>(Channel.CONFLATED)
-        Wifi(this, connectivity, { updates.trySend(Unit) }, {}).use { wifi ->
+        var onWifiChange: (() -> Unit)? = null
+        Wifi(this, connectivity, {
+            updates.trySend(Unit)
+            onWifiChange?.invoke()
+        }, { lost ->
+            if (lost == network) onWifiChange?.invoke()
+        }).use { wifi ->
             val identity = withTimeoutOrNull(4_000) {
                 updates.receiveAsFlow().mapNotNull { wifi.identity(network) }.first()
             } ?: return
@@ -126,33 +135,74 @@ class BackgroundCheckJob : JobService() {
                 val discovery = Discovery(getSystemService(NsdManager::class.java), mainExecutor)
                 val source = HomeConfigurationSource(discovery)
                 val link = connectivity.getLinkProperties(network)
-                val results = Check.entries.associateWith { Result(Status.FAIL, "Timed out.") }.toMutableMap()
+                val results = Check.entries.associateWith { Result(Status.READY, "Check did not finish.") }.toMutableMap()
                 results[Check.WIFI] = Result(Status.PASS, "Wi-Fi is connected.")
-                val live = Checks(discovery, mainExecutor).use { checks ->
-                    coroutineScope {
-                        launch {
-                            withTimeoutOrNull(RUN_TIMEOUT_MS) {
-                                checks.runConnectivity(network, link) { check, result -> results[check] = result }
-                            }
+                val diagnostics = Diagnostics(this)
+                val diagnostic = DiagnosticRun("Background check",
+                    diagnostics.snapshot(identity, wifi.signal(network), link, connectivity.activeNetwork == network))
+                var recorded = false
+                fun recordInterruption() {
+                    val next = wifi.identity(network).takeIf { connectivity.getNetworkCapabilities(network) != null }
+                    if (recorded || next == identity || !BackgroundChecks.allowed(this@BackgroundCheckJob)) return
+                    val event = if (next == null) "Wi-Fi connection lost or no longer identifiable."
+                        else "Access point changed to ${diagnostics.accessPoint(next)}."
+                    val interrupted = results.mapValues { (check, result) ->
+                        when {
+                            check == Check.WIFI -> Result(Status.WARNING, event)
+                            result.status == Status.READY -> Result(Status.SKIPPED, event)
+                            else -> result
                         }
-                        val found = withTimeoutOrNull(RUN_TIMEOUT_MS) {
-                            source.reconnect(network, cached, link)
-                                ?: source.find(network) { connectivity.getLinkProperties(network) }
-                        }?.takeIf { it.serverId == binding.serverId }
-                        val settings = requireNotNull(found?.settings ?: cached.settings)
-                        withTimeoutOrNull(RUN_TIMEOUT_MS) {
-                            checks.runConfigured(network, connectivity.getLinkProperties(network), settings) { check, result ->
-                                results[check] = result
-                            }
-                        }
-                        found?.server
                     }
+                    runCatching {
+                        history.record(binding, interrupted, System.currentTimeMillis(),
+                            diagnostic.report(interrupted, event = event), force = true)
+                        recorded = true
+                    }.onFailure { Log.w("NetworkCheck", "Could not save the Wi-Fi event.", it) }
                 }
-                if (!isCurrent() || history.cached(identity)?.serverId != binding.serverId) return
-                if (live != null) history.remember(identity, live)
-                history.record(binding, results, System.currentTimeMillis())
-                if (live != null) withTimeoutOrNull(30_000) {
-                    source.sync(network, live, history, binding, ::isCurrent)
+                onWifiChange = ::recordInterruption
+                onNetworkStop = ::recordInterruption
+                try {
+                    val live = Checks(discovery, mainExecutor).use { checks ->
+                        coroutineScope {
+                            val localProbes = async { checks.localProbes(network, link, cached.rememberedEndpoint) }
+                            val connectivityChecks = launch {
+                                withTimeoutOrNull(RUN_TIMEOUT_MS) {
+                                    checks.runConnectivity(network, link) { check, result -> results[check] = result }
+                                }
+                            }
+                            val found = withTimeoutOrNull(RUN_TIMEOUT_MS) {
+                                source.reconnect(network, cached, link)
+                                    ?: source.find(network) { connectivity.getLinkProperties(network) }
+                            }?.takeIf { it.serverId == binding.serverId }
+                            val settings = requireNotNull(found?.settings ?: cached.settings)
+                            withTimeoutOrNull(RUN_TIMEOUT_MS) {
+                                checks.runConfigured(network, connectivity.getLinkProperties(network), settings) { check, result ->
+                                    results[check] = result
+                                }
+                            }
+                            connectivityChecks.join()
+                            results.replaceAll { _, result ->
+                                if (result.status == Status.READY) Result(Status.FAIL, "Timed out.") else result
+                            }
+                            val local = if (isCurrent() && results.hasProbeFailure()) {
+                                if (cached.rememberedEndpoint == null && found?.server != null) {
+                                    checks.localProbes(network, link, found.server.results)
+                                } else localProbes.await()
+                            } else null
+                            found?.server to local
+                        }
+                    }
+                    if (recorded || !isCurrent() || history.cached(identity)?.serverId != binding.serverId) return
+                    val (server, local) = live
+                    if (server != null) history.remember(identity, server)
+                    history.record(binding, results, System.currentTimeMillis(), diagnostic.report(results, local))
+                    recorded = true
+                    if (server != null) withTimeoutOrNull(30_000) {
+                        source.sync(network, server, history, binding, ::isCurrent)
+                    }
+                } finally {
+                    onWifiChange = null
+                    onNetworkStop = null
                 }
             }
         }

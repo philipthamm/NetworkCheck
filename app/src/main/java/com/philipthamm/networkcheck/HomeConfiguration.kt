@@ -30,9 +30,9 @@ internal data class HomeConfiguration(
     val rememberedEndpoint: URI? = null,
 )
 
-internal data class HomeServer(val id: String, val results: URI, val document: String)
+internal data class HomeServer(val id: String, val results: URI, val document: String, val diagnostics: Boolean = false)
 
-internal data class HomeReport(val checkedAt: Long, val checks: Map<Check, Status>)
+internal data class HomeReport(val checkedAt: Long, val checks: Map<Check, Status>, val diagnostic: String? = null)
 
 internal class HomeConfigurationSource(private val discovery: Discovery) {
     suspend fun reconnect(network: Network, previous: HomeConfiguration?, link: LinkProperties?): HomeConfiguration? {
@@ -99,7 +99,8 @@ internal class HomeConfigurationSource(private val discovery: Discovery) {
             val id = connection.getHeaderField(SERVER_ID_HEADER)?.takeIf {
                 runCatching { UUID.fromString(it).toString() == it }.getOrDefault(false)
             }
-            val server = id?.let { HomeServer(it, base.resolve("results"), document) }
+            val server = id?.let { HomeServer(it, base.resolve("results"), document,
+                connection.getHeaderField("X-NetworkCheck-Diagnostics") == "1") }
             HomeConfiguration(parseHomeConfiguration(document), "Managed by the server", true, id, server)
         } finally {
             connection.disconnect()
@@ -110,10 +111,11 @@ internal class HomeConfigurationSource(private val discovery: Discovery) {
         try {
             val connection = connect(network, server.results.toURL())
             try {
+                connection.setRequestProperty("X-NetworkCheck-Diagnostics", "1")
                 if (connection.responseCode != HttpURLConnection.HTTP_OK ||
                     connection.getHeaderField(SERVER_ID_HEADER) != server.id
                 ) return@withContext null
-                parseHomeReports(connection.readJson())
+                parseHomeReports(connection.readJson(MAX_HISTORY_BYTES))
             } finally {
                 connection.disconnect()
             }
@@ -154,18 +156,18 @@ internal class HomeConfigurationSource(private val discovery: Discovery) {
         var synced = false
         while (isCurrent()) {
             val reports = runCatching { history.pending(binding) }.getOrNull() ?: break
-            if (reports.isEmpty() || !send(network, server, reportBatch(binding, reports))) break
+            if (reports.isEmpty() || !send(network, server, reportBatch(binding, reports, server.diagnostics))) break
             if (runCatching { history.acknowledge(reports) }.isFailure) break
             synced = true
         }
         return synced
     }
 
-    private fun HttpURLConnection.readJson(): String {
+    private fun HttpURLConnection.readJson(limit: Int = MAX_JSON_BYTES): String {
         val deadline = SystemClock.elapsedRealtime() + 5_000
         check(responseCode == HttpURLConnection.HTTP_OK)
         check(contentType?.substringBefore(';')?.trim() == "application/json")
-        check(contentLength <= MAX_JSON_BYTES)
+        check(contentLength <= limit)
         val bytes = ByteArrayOutputStream()
         inputStream.use { input ->
             val buffer = ByteArray(4096)
@@ -173,7 +175,7 @@ internal class HomeConfigurationSource(private val discovery: Discovery) {
                 if (SystemClock.elapsedRealtime() >= deadline) throw IOException("Download timed out")
                 val count = input.read(buffer)
                 if (count < 0) break
-                check(bytes.size() + count <= MAX_JSON_BYTES)
+                check(bytes.size() + count <= limit)
                 bytes.write(buffer, 0, count)
             }
         }
@@ -190,6 +192,7 @@ internal class HomeConfigurationSource(private val discovery: Discovery) {
 }
 
 private const val SERVER_ID_HEADER = "X-NetworkCheck-Server-Id"
+private const val MAX_HISTORY_BYTES = 384 * 1024
 private const val MAX_JSON_BYTES = 64 * 1024
 
 internal fun parseHomeReports(text: String): List<HomeReport> {
@@ -212,7 +215,7 @@ internal fun parseHomeReports(text: String): List<HomeReport> {
                 "skipped" -> Status.SKIPPED
                 else -> throw IllegalArgumentException("Invalid check status")
             }
-        })
+        }, report.opt("diagnostic") as? String)
     }
 }
 

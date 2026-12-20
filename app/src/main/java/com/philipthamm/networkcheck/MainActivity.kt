@@ -40,6 +40,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -60,6 +61,8 @@ class MainActivity : Activity() {
     private lateinit var checks: Checks
     private lateinit var store: SettingsStore
     private lateinit var history: HomeHistory
+    private lateinit var diagnostics: Diagnostics
+    private var measurement: DiagnosticRun? = null
     private lateinit var checkNow: Button
     private lateinit var settingsButton: View
     private lateinit var homeButton: View
@@ -97,13 +100,14 @@ class MainActivity : Activity() {
         checks = Checks(discovery, mainExecutor)
         store = SettingsStore(this)
         history = HomeHistory(this)
+        diagnostics = Diagnostics(this)
         localSettings = runCatching { store.load() }.getOrElse {
             Toast.makeText(this, "Could not read settings.", Toast.LENGTH_LONG).show()
             Settings()
         }
         wifi = Wifi(this, connectivity, ::wifiChanged) { network ->
             settingsScreen?.networkLost(network)
-            if (checkingNetwork == network) stopForWifiChange()
+            if (homeNetwork == network || checkingNetwork == network) recordWifiChange(network, null)
             wifiChanged()
         }
         identificationEnabled = wifi.canIdentify
@@ -324,7 +328,15 @@ class MainActivity : Activity() {
 
     private fun wifiChanged() {
         val network = wifi.current()
-        if (homeNetwork != network || homeWifi != wifi.identity(network)) refreshHome()
+        val identity = wifi.identity(network)
+        val previousNetwork = checkingNetwork
+        if (previousNetwork != null && network != previousNetwork) {
+            recordWifiChange(previousNetwork, null)
+        } else if (network != null && network == homeNetwork && homeWifi != null &&
+            identity != null && identity != homeWifi) {
+            recordWifiChange(network, identity)
+        }
+        if (homeNetwork != network || homeWifi != identity) refreshHome()
         scheduleCheck()
     }
 
@@ -469,7 +481,12 @@ class MainActivity : Activity() {
         checkNow.isEnabled = false
         settingsButton.isEnabled = false
         val link = connectivity.getLinkProperties(network)
+        val diagnostic = DiagnosticRun("Foreground check",
+            diagnostics.snapshot(wifi.identity(network), wifi.signal(network), link, defaultWifi))
+        measurement = diagnostic
         running = scope.launch(start = CoroutineStart.LAZY) {
+            val initialEndpoint = home.server?.results ?: home.rememberedEndpoint
+            val initialLocal = initialEndpoint?.let { async { checks.localProbes(network, link, it) } }
             val connectivityChecks = launch {
                 withTimeoutOrNull(RUN_TIMEOUT_MS) { checks.runConnectivity(network, link, ::update) }
             }
@@ -489,7 +506,13 @@ class MainActivity : Activity() {
                 return@launch
             }
             if (binding != null && checkingNetwork == wifi.current() && wifi.identity(network)?.ssid == binding.ssid) {
-                if (runCatching { history.record(binding, results, System.currentTimeMillis()) }.isFailure) {
+                val endpoint = home.server?.results ?: home.rememberedEndpoint
+                val local = if (results.hasProbeFailure()) {
+                    initialLocal?.await() ?: checks.localProbes(network, link, endpoint)
+                } else null
+                if (runCatching {
+                        history.record(binding, results, System.currentTimeMillis(), diagnostic.report(results, local))
+                    }.isFailure) {
                     Toast.makeText(this@MainActivity, "Could not save the test results.", Toast.LENGTH_SHORT).show()
                 }
                 homeScreen?.let(::updateHomeScreen)
@@ -501,18 +524,40 @@ class MainActivity : Activity() {
         running?.start()
     }
 
-    private fun stopForWifiChange() {
-        running?.cancel()
-        update(Check.WIFI, Result(Status.WARNING, "The Wi-Fi connection was lost or changed."))
-        Check.entries.filter { it != Check.WIFI }.forEach {
-            update(it, Result(Status.SKIPPED, "The Wi-Fi connection changed during the check."))
+    private fun recordWifiChange(network: Network, next: WifiIdentity?) {
+        val event = if (next == null) "Wi-Fi connection lost."
+            else "Access point changed to ${diagnostics.accessPoint(next)}."
+        val interrupted = checkingNetwork == network
+        val snapshot = if (interrupted) results.toMutableMap() else
+            Check.entries.associateWith { Result(Status.SKIPPED, event) }.toMutableMap()
+        snapshot[Check.WIFI] = Result(Status.WARNING, event)
+        snapshot.replaceAll { _, result ->
+            if (result.status == Status.RUNNING || result.status == Status.READY) Result(Status.SKIPPED, event) else result
         }
-        endRun()
+        val previous = homeWifi
+        val serverId = home.serverId
+        if (previous != null && serverId != null && homeNetwork == network && (foreground || interrupted)) {
+            val diagnostic = measurement ?: DiagnosticRun("Wi-Fi event",
+                "Previous access point: ${diagnostics.accessPoint(previous)}")
+            runCatching {
+                history.record(HomeBinding(previous.ssid, serverId), snapshot, System.currentTimeMillis(),
+                    diagnostic.report(snapshot, event = event), force = true)
+            }.onFailure {
+                Toast.makeText(this, "Could not save the Wi-Fi event.", Toast.LENGTH_SHORT).show()
+            }
+        }
+        if (interrupted) {
+            running?.cancel()
+            snapshot.forEach(::update)
+            endRun()
+        }
+        lastCheckAt = null
     }
 
     private fun endRun() {
         running = null
         checkingNetwork = null
+        measurement = null
         checkNow.isEnabled = true
         settingsButton.isEnabled = true
         scheduleCheck()

@@ -86,6 +86,36 @@ class HomeConfigurationTest(unittest.TestCase):
                 self.assertEqual(json.loads(body), {"version": 1, "reports": expected})
                 self.assertEqual(self.request(port, "HEAD", "/results"), (200, b""))
 
+    def test_diagnostics_survive_migration_and_retries(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / "config.json"
+            config.write_bytes((ROOT / "config.example.json").read_bytes())
+            state = Path(directory) / "state"
+            state.mkdir()
+            checks = dict.fromkeys(server.CHECKS, "pass")
+            with closing(sqlite3.connect(state / "results.db")) as db, db:
+                db.execute("CREATE TABLE results (id TEXT UNIQUE NOT NULL, ssid TEXT NOT NULL, "
+                           "checked_at INTEGER NOT NULL, checks TEXT NOT NULL)")
+                db.execute("INSERT INTO results VALUES (?, ?, ?, ?)",
+                           (str(uuid.uuid4()), "Example Wi-Fi", 100, json.dumps(checks)))
+            with self.serve(config) as httpd:
+                port = httpd.server_address[1]
+                report = {"id": str(uuid.uuid4()), "ssid": "Example Wi-Fi", "checkedAt": 200,
+                          "checks": checks, "diagnostic": "Gateway: connected · 2 ms"}
+                batch = {"version": 1, "serverId": httpd.server_id, "reports": [report]}
+                self.assertEqual(self.request(port, "POST", "/results", batch)[0], 204)
+                self.assertEqual(self.request(port, "POST", "/results", batch)[0], 204)
+                status, body = self.request(port, "GET", "/results", headers={"X-NetworkCheck-Diagnostics": "1"})
+                self.assertEqual(status, 200)
+                self.assertEqual(json.loads(body)["reports"], [
+                    {"checkedAt": 200, "checks": checks, "diagnostic": report["diagnostic"]},
+                    {"checkedAt": 100, "checks": checks},
+                ])
+                _, legacy_body = self.request(port, "GET", "/results")
+                self.assertNotIn("diagnostic", json.loads(legacy_body)["reports"][0])
+                report["diagnostic"] = "x" * (server.MAX_DIAGNOSTIC_LENGTH + 1)
+                self.assertEqual(self.request(port, "POST", "/results", batch)[0], 400)
+
     @contextmanager
     def serve(self, config):
         with server.HomeServer(("127.0.0.1", 0), config, config.parent / "state") as httpd:
@@ -97,11 +127,11 @@ class HomeConfigurationTest(unittest.TestCase):
                 httpd.shutdown()
                 worker.join()
 
-    def request(self, port, method, path, body=None):
+    def request(self, port, method, path, body=None, headers=None):
         connection = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
         try:
             if body is None:
-                connection.request(method, path)
+                connection.request(method, path, headers=headers or {})
             else:
                 connection.request(method, path, json.dumps(body), {"Content-Type": "application/json"})
             response = connection.getresponse()

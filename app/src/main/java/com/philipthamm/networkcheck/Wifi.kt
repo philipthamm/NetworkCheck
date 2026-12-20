@@ -13,6 +13,8 @@ import android.net.wifi.WifiInfo
 import android.os.Handler
 import android.os.Looper
 
+internal data class WifiSignal(val rssi: Int, val frequency: Int, val validated: Boolean)
+
 internal data class WifiIdentity(val ssid: String, val accessPoint: String)
 
 internal fun canIdentifyWifi(context: Context): Boolean =
@@ -27,6 +29,7 @@ internal class Wifi(
 ) : AutoCloseable {
     private val networks = linkedSetOf<Network>()
     private val identities = mutableMapOf<Network, WifiIdentity>()
+    private val signals = mutableMapOf<Network, WifiSignal>()
     private val callback = object : ConnectivityManager.NetworkCallback(FLAG_INCLUDE_LOCATION_INFO) {
         override fun onAvailable(network: Network) {
             networks.add(network)
@@ -36,12 +39,15 @@ internal class Wifi(
         override fun onLost(network: Network) {
             networks.remove(network)
             identities.remove(network)
+            signals.remove(network)
             lost(network)
         }
 
         @SuppressLint("MissingPermission") // The callback redacts Wi-Fi identifiers when access is unavailable.
         override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
             val info = capabilities.transportInfo as? WifiInfo
+            if (info != null) signals[network] = WifiSignal(info.rssi, info.frequency,
+                capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED))
             val ssid = info?.ssid?.removeSurrounding("\"")?.takeIf { it.isNotEmpty() && it != "<unknown ssid>" }
             val accessPoint = info?.bssid?.takeIf { it.isNotEmpty() && it != "02:00:00:00:00:00" }
             val previous = identities[network]
@@ -61,10 +67,13 @@ internal class Wifi(
 
     fun identity(network: Network?): WifiIdentity? = if (canIdentify) identities[network] else null
 
+    fun signal(network: Network): WifiSignal? = signals[network]
+
     fun refreshIdentity() {
         connectivity.unregisterNetworkCallback(callback)
         networks.clear()
         identities.clear()
+        signals.clear()
         register()
     }
 

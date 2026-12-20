@@ -1,6 +1,9 @@
 package com.philipthamm.networkcheck
 
 import android.app.Activity
+import android.app.AlertDialog
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.res.ColorStateList
 import android.text.Editable
 import android.text.InputType
@@ -80,7 +83,7 @@ internal class HomeScreen(
     private var emptyMessage = "Server history is unavailable."
     private val dateFormat = SimpleDateFormat("MMM d, yyyy", Locale.ENGLISH)
     private val isoDate = SimpleDateFormat("yyyy-MM-dd", Locale.ENGLISH)
-    private val timeFormat = SimpleDateFormat(if (DateFormat.is24HourFormat(context)) "HH:mm" else "h:mm a", Locale.ENGLISH)
+    private val timeFormat = SimpleDateFormat(if (DateFormat.is24HourFormat(context)) "HH:mm:ss" else "h:mm:ss a", Locale.ENGLISH)
 
     val view = context.column().apply {
         setBackgroundColor(BG)
@@ -239,6 +242,23 @@ internal class HomeScreen(
                         }
                     }
                 })
+                report.diagnostic?.let { diagnostic ->
+                    addView(Button(context).apply {
+                        text = "View diagnostics"
+                        isAllCaps = false
+                        setOnClickListener {
+                            AlertDialog.Builder(context)
+                                .setTitle(heading)
+                                .setMessage(diagnostic)
+                                .setNeutralButton("Copy") { _, _ ->
+                                    context.getSystemService(ClipboardManager::class.java)
+                                        .setPrimaryClip(ClipData.newPlainText("Network diagnostics", diagnostic))
+                                }
+                                .setPositiveButton("Close", null)
+                                .show()
+                        }
+                    })
+                }
             }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = context.dp(6) })
         }
         if (history.childCount == 0) history.addView(context.text("No checks match.", 14f, MUTED))
@@ -250,7 +270,7 @@ internal fun matchesHomeReport(report: HomeReport, check: Check?, status: Status
         val matchesStatus = if (check == null) status in report.checks.values else report.checks[check] == status
         if (!matchesStatus) return false
     }
-    if (timestamp.contains(query, ignoreCase = true)) return true
+    if (timestamp.contains(query, ignoreCase = true) || report.diagnostic?.contains(query, ignoreCase = true) == true) return true
     return report.checks.any { (kind, result) ->
         (check == null || kind == check) && "${kind.label} ${result.label}".contains(query, ignoreCase = true)
     }
